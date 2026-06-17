@@ -10,14 +10,21 @@ inert ask, and a single authoritative controller grants it. Here that controller
 is a Crossplane composition function — no external coordinator, no cross-Control-
 Plane state.
 
+The pool's `inventory` can be **curated by hand** or **discovered live from the
+cloud** — an optional provider-specific discovery layer (`AWSResourcePoolSource`,
+with Azure/GCP to follow) keeps a pool's inventory in sync with the resources that
+actually exist. See [Auto-discovering inventory](#auto-discovering-inventory).
+
 ## How it works
 
-Two Crossplane v2 (namespaced) composite resources:
+The allocation **kernel** is two Crossplane v2 (namespaced) composite resources;
+an optional **discovery layer** sits on top:
 
-| Kind | Role |
-|------|------|
-| `ResourcePool` | Holds an admin-curated `inventory` and is the **single writer** of a grant ledger in its `status`. |
-| `ResourceRequest` | An inert request for **one** item from a pool, identified by a `poolRef` label. |
+| Kind | Layer | Role |
+|------|-------|------|
+| `ResourcePool` | kernel | Holds an `inventory` and is the **single writer** of a grant ledger in its `status`. |
+| `ResourceRequest` | kernel | An inert request for **one** item from a pool, identified by a `poolRef` label. |
+| `AWSResourcePoolSource` | discovery | Queries live AWS (read-only) and **composes a `ResourcePool`** of the same name whose `inventory` is the discovered resource IDs. |
 
 ```
 ResourcePool  ──selects its requests by the poolRef label──▶  computes allocations
@@ -132,6 +139,69 @@ kubectl patch resourcepool account-pool --type=merge \
 - Pool and requests are co-located in one namespace.
 - No `spec.count` — one item per request (v1alpha1).
 
+## Auto-discovering inventory
+
+Instead of hand-curating `inventory`, an `AWSResourcePoolSource` discovers live
+AWS resources and feeds them into a `ResourcePool` for you. It runs
+[`function-aws-query`](https://github.com/upbound/function-aws-query) (read-only)
+in its pipeline, then composes a `ResourcePool` **of the same name** whose
+inventory is the discovered identifiers. `ResourceRequest`s target that pool
+exactly as above — they don't know the inventory was discovered.
+
+```
+AWSResourcePoolSource  ──function-aws-query──▶  status.discovered = [{identifier, properties}, …]
+        │                                                    │
+        │  composes (ownerRef)                               │ extract itemField + protect-grants drift
+        ▼                                                    ▼
+ResourcePool (same name)  ◀── spec.inventory = [vpc-…, vpc-…] ──┘
+        ▲
+        │  poolRef
+ResourceRequest  ──▶  Granted
+```
+
+```yaml
+apiVersion: example.upbound.io/v1alpha1
+kind: AWSResourcePoolSource
+metadata:
+  name: account-vpcs
+  namespace: default
+spec:
+  region: us-west-1
+  parameters:
+    typeName: "AWS::EC2::VPC"   # any Cloud Control type: ::Subnet, ::SecurityGroup, …
+    hydrate: "false"            # identifiers only — fastest, least IAM
+  # itemField: identifier       # default; e.g. properties.CidrBlock for CIDR pools
+```
+
+The extractor (`compose-poolsource`) is **provider-agnostic** — it works in opaque
+strings via a configurable `itemField`, so an `AzureResourcePoolSource` (using
+`function-azresourcegraph`) or a GCP equivalent reuses it unchanged; only the
+query function and its spec differ.
+
+### Drift policy: ProtectGrants
+
+If a discovered item later vanishes from the query while it is still **granted**,
+the source keeps it in inventory (so the live grant never flaps) and flags it via
+`status.drifted` and a `Drifted` condition. Once the holding request is deleted,
+the orphan drops out on the next reconcile.
+
+### AWSResourcePoolSource API
+
+| Field | Description |
+|-------|-------------|
+| `spec.region` | AWS region to query (**required**). |
+| `spec.parameters` | Passthrough query params for `function-aws-query` (e.g. `typeName`, `hydrate`). |
+| `spec.filters` | Optional query filters (`{name, values}`). |
+| `spec.itemField` | Dot-path extracted per result to form an item. Default `identifier`. |
+| `spec.driftPolicy` | `ProtectGrants` (default; only supported value in v1alpha1). |
+| `status.discovered` | Raw query result. |
+| `status.inventoryCount` / `poolRef` | Item count fed to the pool / composed pool name. |
+| `status.drifted` | Granted items no longer returned by the query (retained). |
+| condition `Drifted` | `True` (`OrphanedGrants`) when `status.drifted` is non-empty, else `False`. |
+
+> Credentials are supplied to the query step as a `crossplane-system/aws-creds`
+> Secret (AWS shared-credentials INI). See [`docs/source/local-run.md`](docs/source/local-run.md).
+
 ## Install
 
 Local development Control Plane (KIND):
@@ -154,15 +224,17 @@ spec:
 ## Testing
 
 ```bash
-# pure unit tests for the allocation logic (no cluster needed)
-cd functions/compose-resourcepool   && python -m pytest test_allocate.py
+# pure unit tests for the allocation + extraction logic (no cluster needed)
+cd functions/compose-resourcepool    && python -m pytest test_allocate.py
 cd functions/compose-resourcerequest && python -m pytest test_resolve.py
+cd functions/compose-poolsource      && python -m pytest test_build_inventory.py
 
 # composition (render) tests
 up test run "tests/*"
 
-# live-cluster acid test — 30 edge-case scenarios against kind-up-pool
-tests/acid-test.sh
+# live-cluster acid tests — edge-case scenarios against kind-up-pool
+tests/acid-test-pool.sh      # pool kernel (30 scenarios)
+tests/acid-test-source.sh    # AWSResourcePoolSource discovery layer
 ```
 
 > Note: the OpenAPI status-validation path only runs on a real API server, so some
@@ -171,6 +243,12 @@ tests/acid-test.sh
 
 ## More
 
-- [`DESIGN.md`](DESIGN.md) — architecture, allocation algorithm, design decisions.
-- [`FUNCTIONALITY-REPORT.md`](FUNCTIONALITY-REPORT.md) — acid-test results (30/30).
-- [`LOCAL-RUN.md`](LOCAL-RUN.md) — running and inspecting a local Control Plane.
+Pool kernel (`ResourcePool` / `ResourceRequest`):
+- [`docs/pool/design.md`](docs/pool/design.md) — architecture, allocation algorithm, design decisions.
+- [`docs/pool/functionality-report.md`](docs/pool/functionality-report.md) — acid-test results.
+- [`docs/pool/local-run.md`](docs/pool/local-run.md) — running and inspecting a local Control Plane.
+
+Discovery layer (`AWSResourcePoolSource`):
+- [`docs/source/design.md`](docs/source/design.md) — provider-agnostic discovery design, verified facts.
+- [`docs/source/functionality-report.md`](docs/source/functionality-report.md) — acid-test results.
+- [`docs/source/local-run.md`](docs/source/local-run.md) — running the AWS discovery layer.

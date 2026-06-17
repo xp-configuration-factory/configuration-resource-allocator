@@ -1,0 +1,38 @@
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: awsresourcepoolsources.example.upbound.io
+spec:
+  compositeTypeRef:
+    apiVersion: example.upbound.io/v1alpha1
+    kind: AWSResourcePoolSource
+  mode: Pipeline
+  pipeline:
+  # 1. Discover live AWS resources (read-only). region/parameters/filters are
+  #    pulled from this XR's own spec via *Ref. Result lands in status.discovered.
+  - step: query-aws
+    functionRef:
+      name: upbound-function-aws-query
+    input:
+      apiVersion: aws.fn.crossplane.io/v1beta1
+      kind: Input
+      queryType: ListResources
+      regionRef: spec.region
+      parametersRef: spec.parameters
+      filtersRef: spec.filters
+      target: status.discovered
+      skipQueryWhenTargetHasData: false
+    credentials:
+    - name: aws-creds
+      source: Secret
+      secretRef:
+        namespace: crossplane-system
+        name: aws-creds
+  # 2. Extract identifiers + apply ProtectGrants drift, then compose a
+  #    ResourcePool child of the same name with the discovered inventory.
+  - step: compose-poolsource
+    functionRef:
+      name: solutions-poolcompose-poolsource
+  - step: crossplane-contrib-function-auto-ready
+    functionRef:
+      name: crossplane-contrib-function-auto-ready

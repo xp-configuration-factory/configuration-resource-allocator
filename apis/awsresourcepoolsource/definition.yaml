@@ -1,0 +1,113 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: awsresourcepoolsources.example.upbound.io
+spec:
+  group: example.upbound.io
+  names:
+    categories:
+    - crossplane
+    kind: AWSResourcePoolSource
+    plural: awsresourcepoolsources
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    referenceable: true
+    schema:
+      openAPIV3Schema:
+        description: |
+          AWSResourcePoolSource discovers live AWS resources (via the read-only
+          function-aws-query) and feeds their identifiers into a ResourcePool of
+          the same name, which it composes as a child. It is the AWS adapter of
+          the provider-agnostic discovery layer: the allocation kernel
+          (ResourcePool / ResourceRequest) is unchanged, and ResourceRequests
+          target the composed ResourcePool exactly as if its inventory were
+          hand-curated.
+        type: object
+        properties:
+          spec:
+            description: AWSResourcePoolSourceSpec defines the desired state.
+            type: object
+            required:
+            - region
+            properties:
+              region:
+                description: |
+                  AWS region to query. Passed to function-aws-query via
+                  regionRef: spec.region.
+                type: string
+              parameters:
+                description: |
+                  Passthrough query parameters for function-aws-query (resolved
+                  via parametersRef: spec.parameters). For Cloud Control
+                  ListResources, set typeName (e.g. AWS::EC2::VPC) and optionally
+                  hydrate ("false" = identifiers only, fastest/least IAM).
+                type: object
+                additionalProperties:
+                  type: string
+              filters:
+                description: |
+                  Optional query filters (resolved via filtersRef: spec.filters).
+                  Interpretation depends on the AWS query; for Cloud Control they
+                  match client-side against hydrated properties (tags/attributes).
+                type: array
+                items:
+                  type: object
+                  required:
+                  - name
+                  - values
+                  properties:
+                    name:
+                      type: string
+                    values:
+                      type: array
+                      items:
+                        type: string
+              itemField:
+                description: |
+                  Dot-path extracted from each discovered entry to form an
+                  inventory item. Defaults to "identifier" (the resource ID).
+                  Use e.g. "properties.CidrBlock" for CIDR pools (requires
+                  hydrate: "true").
+                type: string
+                default: identifier
+              driftPolicy:
+                description: |
+                  How to reconcile inventory against grants when a discovered item
+                  vanishes from AWS. ProtectGrants (the only supported policy in
+                  v1alpha1) never removes an item that is currently granted; it
+                  surfaces it via status.drifted and the Drifted condition.
+                type: string
+                enum:
+                - ProtectGrants
+                default: ProtectGrants
+          status:
+            description: AWSResourcePoolSourceStatus defines the observed state.
+            type: object
+            properties:
+              discovered:
+                description: |
+                  Raw query result written by function-aws-query (list of
+                  {identifier, properties} entries). Preserved as-is.
+                type: array
+                nullable: true
+                items:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+              inventoryCount:
+                description: Number of items fed into the composed ResourcePool.
+                type: integer
+              drifted:
+                description: |
+                  Items still granted by the pool but no longer returned by the
+                  AWS query (retained in inventory under the ProtectGrants policy).
+                type: array
+                nullable: true
+                items:
+                  type: string
+              poolRef:
+                description: Name of the composed ResourcePool (same as this source).
+                type: string
+        required:
+        - spec
+    served: true

@@ -1,7 +1,8 @@
-# Local run — live verification notes
+# Pool — local run
 
-The project is running on a local KIND dev control plane (`up project run --local`).
-Everything below was verified end-to-end against it.
+The pool kernel (`ResourcePool` + `ResourceRequest`) running on a local KIND dev
+control plane (`up project run --local`). Everything below was verified
+end-to-end against it.
 
 ## Inspect it
 
@@ -74,4 +75,3 @@ cluster, and `up project run --local` installs the correct package cleanly with
 crossplane-system pods Running, and grant/exhaustion behavior working end-to-end.
 
 Keep an eye on Docker disk headroom before running a local control plane.
-```

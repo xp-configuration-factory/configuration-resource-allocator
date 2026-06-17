@@ -5,7 +5,7 @@
 # the *logic* is tested deterministically (auto-trigger latency is a separate,
 # already-characterized property).
 #
-# Usage: tests/acid-test.sh   (expects context kind-up-pool)
+# Usage: tests/acid-test-pool.sh   (expects context kind-up-pool)
 set -uo pipefail
 CTX="${CTX:-kind-up-pool}"
 K="kubectl --context $CTX"

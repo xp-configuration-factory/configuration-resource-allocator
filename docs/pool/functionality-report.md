@@ -6,7 +6,7 @@ are forced via an annotation poke so allocation *logic* is exercised
 deterministically (auto-trigger latency is a separate property — the system also
 self-heals on its own within the reconcile interval).
 
-Harness: `tests/acid-test.sh` · raw results: `/tmp/acid-results.tsv`
+Harness: `tests/acid-test-pool.sh` · raw results: `/tmp/acid-results.tsv`
 
 ## Verdict
 

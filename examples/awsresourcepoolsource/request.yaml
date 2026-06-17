@@ -1,0 +1,8 @@
+apiVersion: example.upbound.io/v1alpha1
+kind: ResourceRequest
+metadata:
+  name: team-a-req
+  namespace: default
+  labels:
+    poolRef: account-vpcs   # targets the ResourcePool composed by account-vpcs
+spec: {}

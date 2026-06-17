@@ -1,0 +1,11 @@
+apiVersion: example.upbound.io/v1alpha1
+kind: AWSResourcePoolSource
+metadata:
+  name: account-vpcs
+  namespace: default
+spec:
+  region: us-west-1
+  parameters:
+    typeName: "AWS::EC2::VPC"
+    hydrate: "false"   # identifiers only — fastest, least IAM
+  itemField: identifier
