@@ -1,0 +1,19 @@
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: resourcepools.example.upbound.io
+spec:
+  compositeTypeRef:
+    apiVersion: example.upbound.io/v1alpha1
+    kind: ResourcePool
+  mode: Pipeline
+  pipeline:
+  - functionRef:
+      name: solutions-poolcompose-resourcepool
+    step: compose-resourcepool
+    # No static requiredResources: the function selects its own requests
+    # dynamically via require_resources(match_labels={pool: <own-name>}), which
+    # can use this pool's name at runtime. Crossplane re-invokes with them.
+  - functionRef:
+      name: crossplane-contrib-function-auto-ready
+    step: crossplane-contrib-function-auto-ready

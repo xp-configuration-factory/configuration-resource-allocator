@@ -1,0 +1,77 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: resourcepools.example.upbound.io
+spec:
+  group: example.upbound.io
+  names:
+    categories:
+    - crossplane
+    kind: ResourcePool
+    plural: resourcepools
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    referenceable: true
+    schema:
+      openAPIV3Schema:
+        description: |
+          ResourcePool is an authoritative allocator for a fixed inventory of
+          shared, exhaustible resources (e.g. VPC IDs, subnet IDs, CIDRs) within
+          a single account / Control Plane. It grants inventory items to
+          ResourceRequests that reference it, recording the grant ledger in its
+          status. Modeled on cert-manager's CertificateRequest pattern.
+        type: object
+        properties:
+          spec:
+            description: ResourcePoolSpec defines the desired state of ResourcePool.
+            type: object
+            required:
+            - inventory
+            properties:
+              inventory:
+                description: |
+                  Admin-curated list of grantable resource identifiers (IDs or
+                  CIDRs). Capacity of the pool equals the number of unique
+                  entries. Expanding this list frees capacity for pending
+                  requests; removing an in-use entry reclaims that grant.
+                type: array
+                items:
+                  type: string
+          status:
+            description: ResourcePoolStatus defines the observed state of ResourcePool.
+            type: object
+            properties:
+              allocations:
+                description: |
+                  Grant ledger. Maps a request key ("<namespace>/<name>") to the
+                  inventory item granted to it. This is the source of truth that
+                  ResourceRequests read to discover their grant.
+                type: object
+                # nullable so the cleared (zero-grant) state is valid: an empty
+                # map serializes to null over the function/status apply path, and
+                # a non-nullable object would reject it, freezing the pool's
+                # status. Readers treat null as an empty map.
+                nullable: true
+                additionalProperties:
+                  type: string
+              available:
+                description: Inventory items not currently granted to any request.
+                type: array
+                items:
+                  type: string
+              total:
+                description: Total number of unique inventory items.
+                type: integer
+              used:
+                description: Number of inventory items currently granted.
+                type: integer
+              availableCount:
+                description: Number of inventory items currently free.
+                type: integer
+              pending:
+                description: Number of matching requests that could not be granted.
+                type: integer
+        required:
+        - spec
+    served: true

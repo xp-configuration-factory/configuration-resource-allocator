@@ -1,0 +1,6 @@
+.venv
+.venv-test
+_output
+.up
+__pycache__/
+*.pyc

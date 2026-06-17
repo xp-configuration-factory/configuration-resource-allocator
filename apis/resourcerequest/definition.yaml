@@ -1,0 +1,51 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: resourcerequests.example.upbound.io
+spec:
+  group: example.upbound.io
+  names:
+    categories:
+    - crossplane
+    kind: ResourceRequest
+    plural: resourcerequests
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    referenceable: true
+    schema:
+      openAPIV3Schema:
+        description: |
+          ResourceRequest is an inert request for a single item from a
+          ResourcePool, modeled on cert-manager's CertificateRequest. The
+          authoritative ResourcePool grants it an inventory item; this request's
+          function reads its own grant from the pool's status and surfaces it.
+
+          The target pool is declared via a `poolRef` label on the request
+          (e.g. `metadata.labels.poolRef: account-pool`). That label is the
+          single source of truth: the pool selects its requests by it, and this
+          request reads it to look up its own grant. The referenced pool must be
+          in the same namespace.
+        type: object
+        properties:
+          spec:
+            description: |
+              ResourceRequestSpec defines the desired state of ResourceRequest.
+              The target pool is set via the `poolRef` label, not a spec field.
+            type: object
+          status:
+            description: ResourceRequestStatus defines the observed state of ResourceRequest.
+            type: object
+            properties:
+              granted:
+                description: The inventory item granted to this request, if any.
+                type: string
+              phase:
+                description: 'Allocation phase: Granted or Pending.'
+                type: string
+                enum:
+                - Granted
+                - Pending
+        required:
+        - spec
+    served: true

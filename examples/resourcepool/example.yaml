@@ -1,0 +1,9 @@
+apiVersion: example.upbound.io/v1alpha1
+kind: ResourcePool
+metadata:
+  name: account-pool
+  namespace: default
+spec:
+  inventory:
+  - vpc-0a1b2c
+  - vpc-0d3e4f
