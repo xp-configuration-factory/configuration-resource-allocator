@@ -251,7 +251,8 @@ up test run "tests/*"
 
 # live-cluster acid tests — edge-case scenarios against kind-up-pool
 tests/acid-test-pool.sh      # pool kernel (30 scenarios)
-tests/acid-test-source.sh    # AWSResourcePoolSource discovery layer
+tests/acid-test-source.sh    # AWSResourcePoolSource discovery layer (live AWS)
+tests/acid-test-consumer.sh  # PooledSecurityGroup example consumer (live AWS)
 ```
 
 > Note: the OpenAPI status-validation path only runs on a real API server, so some

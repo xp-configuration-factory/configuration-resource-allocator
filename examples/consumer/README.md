@@ -116,8 +116,27 @@ $ kubectl get pooledsecuritygroup team-a-sg -n default \
 ## Testing
 
 ```bash
-cd functions/compose-consumer && python -m pytest test_resolve.py   # pure builders
+# pure unit tests for the manifest builders (no cluster needed)
+cd functions/compose-consumer && python -m pytest test_resolve.py
+
+# live acid test — full chain against kind-up-pool + live AWS
+../../tests/acid-test-consumer.sh
 ```
 
-The live chain (Source → Pool → Request → SecurityGroup in a real VPC, plus
-cascade delete) was verified end-to-end against live AWS on a local control plane.
+### Functionality (live acid test)
+
+`tests/acid-test-consumer.sh` drives the whole consumer chain against a local
+control plane **and live AWS** (a real `SecurityGroup` is created and deleted).
+**19 / 19 scenarios pass:**
+
+| Group | Covers |
+|-------|--------|
+| **A — bind chain** | consumer composes a same-named `ResourceRequest`; it's `Granted` from the pool; XR goes `Bound`; `grantedVpc` matches the grant and is a pool member; `Bound`/`VpcGranted` condition; request owned by the XR (cascade). |
+| **B — SecurityGroup in the granted VPC** | SG composed (same name); `forProvider.vpcId` == granted VPC; SG `Ready` with an external id; `securityGroupId` propagated to the XR; **AWS truth** — the SG really exists in that VPC; SG owned by the XR. |
+| **C — pending** | against an empty pool the XR stays `Pending`, `Bound=False`/`AwaitingGrant`, and **no** SecurityGroup is composed. |
+| **D — cascade release** | deleting the XR deprovisions the SG (proven by the MR finalizer clearing — upjet removes it only after the AWS delete), GCs the `ResourceRequest`, and the pool reclaims the VPC (`used → 0`). |
+
+> The deletion check keys off the SecurityGroup MR's finalizer rather than polling
+> `describe-security-groups` — EC2's read-after-delete path is eventually consistent
+> and can echo a just-deleted SG for minutes, but upjet clears the finalizer only
+> once the AWS delete has actually succeeded.
