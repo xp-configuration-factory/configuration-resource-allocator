@@ -1,0 +1,26 @@
+# Account-level setup for the consumer example — NOT part of the package.
+# A namespaced AWS ProviderConfig the SecurityGroup authenticates with.
+#
+# IMPORTANT: a *namespaced* ProviderConfig (aws.m.upbound.io) reads its
+# credentials Secret from its OWN namespace — the secretRef.namespace must match
+# the namespace of this ProviderConfig (and of the PooledSecurityGroup that uses
+# it). Here that namespace is `default`.
+#
+# Create the `aws-creds` Secret in the same namespace from your local profile.
+# ~/.aws/credentials is already an AWS shared-credentials INI, so use it directly
+# (expects a [default] profile with static keys; never commit the Secret):
+#
+#   kubectl create secret generic aws-creds -n default \
+#     --from-file=credentials="$HOME/.aws/credentials"
+apiVersion: aws.m.upbound.io/v1beta1
+kind: ProviderConfig
+metadata:
+  name: default
+  namespace: default
+spec:
+  credentials:
+    source: Secret
+    secretRef:
+      namespace: default
+      name: aws-creds
+      key: credentials

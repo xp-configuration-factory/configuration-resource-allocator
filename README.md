@@ -202,6 +202,23 @@ the orphan drops out on the next reconcile.
 > Credentials are supplied to the query step as a `crossplane-system/aws-creds`
 > Secret (AWS shared-credentials INI). See [`docs/source/local-run.md`](docs/source/local-run.md).
 
+## Consuming a pool
+
+[`examples/consumer/`](examples/consumer/) is a small **standalone** Upbound project
+showing end-to-end usage: a `PooledSecurityGroup` draws one VPC id from a pool and
+provisions an AWS `SecurityGroup` in that VPC — in a single apply.
+
+```
+PooledSecurityGroup
+ ├─ ResourceRequest (poolRef)  ──▶  Granted vpc-…   (drawn from the pool)
+ └─ SecurityGroup (vpcId = the granted VPC)
+```
+
+It is **not** packaged into, or installed with, the Resource Allocator — installing
+the pool never rolls these resources out. Build and run it on its own
+(`cd examples/consumer && up project run --local`). See its
+[README](examples/consumer/README.md).
+
 ## Install
 
 Local development Control Plane (KIND):
@@ -252,3 +269,6 @@ Discovery layer (`AWSResourcePoolSource`):
 - [`docs/source/design.md`](docs/source/design.md) — provider-agnostic discovery design, verified facts.
 - [`docs/source/functionality-report.md`](docs/source/functionality-report.md) — acid-test results.
 - [`docs/source/local-run.md`](docs/source/local-run.md) — running the AWS discovery layer.
+
+Example consumer (`PooledSecurityGroup`):
+- [`examples/consumer/README.md`](examples/consumer/README.md) — standalone project that draws a VPC from a pool and provisions a SecurityGroup in it.

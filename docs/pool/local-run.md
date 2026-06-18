@@ -10,7 +10,7 @@ end-to-end against it.
 kubectl config use-context kind-up-pool
 
 # the pool's grant ledger + counts
-kubectl get resourcepool account-pool -n default -o jsonpath='{.status}' | python3 -m json.tool
+kubectl get resourcepool account-pool -n default -o yaml | yq '.status'
 
 # who got what
 kubectl get resourcerequest -n default \

@@ -1,0 +1,77 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: pooledsecuritygroups.example.upbound.io
+spec:
+  group: example.upbound.io
+  names:
+    categories:
+    - crossplane
+    kind: PooledSecurityGroup
+    plural: pooledsecuritygroups
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    referenceable: true
+    schema:
+      openAPIV3Schema:
+        description: |
+          PooledSecurityGroup is a minimal example consumer of the Resource
+          Allocator. It shows the intended end-to-end usage in a single resource:
+          it draws one VPC id from a ResourcePool (by composing a ResourceRequest),
+          waits for the grant, then provisions a single AWS SecurityGroup in that
+          VPC.
+
+          The target pool is named by spec.poolRef and must already exist in the
+          same namespace (curated by hand, or kept in sync by an
+          AWSResourcePoolSource). Deleting this resource garbage-collects both the
+          ResourceRequest (releasing the VPC back to the pool) and the
+          SecurityGroup via ownerReferences.
+        type: object
+        properties:
+          spec:
+            type: object
+            properties:
+              poolRef:
+                description: |
+                  Name of the ResourcePool to draw a VPC id from. Must be a
+                  ResourcePool in this resource's namespace.
+                type: string
+              region:
+                description: |
+                  AWS region the SecurityGroup is created in. Must match the
+                  region the pooled VPCs live in.
+                type: string
+              description:
+                description: Description for the created SecurityGroup.
+                type: string
+                default: Managed by a PooledSecurityGroup (Resource Allocator example)
+              providerConfigName:
+                description: |
+                  Name of the AWS ProviderConfig (aws.m.upbound.io, namespaced) the
+                  SecurityGroup authenticates with. Must exist in this namespace.
+                type: string
+                default: default
+            required:
+            - poolRef
+            - region
+          status:
+            type: object
+            properties:
+              phase:
+                description: |
+                  Bound once a VPC id has been granted and the SecurityGroup is
+                  composed; Pending while waiting for a grant from the pool.
+                type: string
+                enum:
+                - Pending
+                - Bound
+              grantedVpc:
+                description: The VPC id granted to this resource by the pool.
+                type: string
+              securityGroupId:
+                description: The AWS id (sg-…) of the created SecurityGroup, once known.
+                type: string
+        required:
+        - spec
+    served: true

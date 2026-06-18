@@ -1,0 +1,17 @@
+# A single resource demonstrating end-to-end pool usage: it draws one VPC id from
+# the `account-vpcs` pool and provisions an AWS SecurityGroup in that VPC.
+#
+# Prerequisites in the `default` namespace:
+#   - the Resource Allocator (pool) CRDs installed, and a ResourcePool (or
+#     AWSResourcePoolSource) named `account-vpcs` with VPC ids in its inventory;
+#   - an AWS ProviderConfig named `default` (see ../setup/providerconfig.yaml).
+apiVersion: example.upbound.io/v1alpha1
+kind: PooledSecurityGroup
+metadata:
+  name: team-a-sg
+  namespace: default
+spec:
+  poolRef: account-vpcs
+  region: us-west-1
+  description: team-a demo SG, VPC drawn from the account-vpcs pool
+  providerConfigName: default

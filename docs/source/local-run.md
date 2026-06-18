@@ -6,20 +6,13 @@ inventory. Requests target that pool exactly as in the pool kernel
 ([`../pool/local-run.md`](../pool/local-run.md)).
 
 **One-time setup** — the query step needs an AWS credentials Secret in the dev
-control plane (built from `~/.aws/credentials`, never committed):
+control plane. Your `~/.aws/credentials` is already an AWS shared-credentials INI,
+so create the Secret straight from it (never committed; expects a `[default]`
+profile with static keys):
 
 ```bash
-python3 - <<'PY' | kubectl --context kind-up-pool apply -f -
-import base64, configparser, os
-c = configparser.ConfigParser(); c.read(os.path.expanduser("~/.aws/credentials"))
-d = c["default"]
-ini = f"[default]\naws_access_key_id = {d['aws_access_key_id']}\naws_secret_access_key = {d['aws_secret_access_key']}\n"
-print(f"""apiVersion: v1
-kind: Secret
-metadata: {{name: aws-creds, namespace: crossplane-system}}
-type: Opaque
-data: {{credentials: {base64.b64encode(ini.encode()).decode()}}}""")
-PY
+kubectl --context kind-up-pool create secret generic aws-creds \
+  -n crossplane-system --from-file=credentials="$HOME/.aws/credentials"
 ```
 
 **Run it:**

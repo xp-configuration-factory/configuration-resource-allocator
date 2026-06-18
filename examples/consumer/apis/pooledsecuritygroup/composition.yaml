@@ -1,0 +1,18 @@
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: pooledsecuritygroups.example.upbound.io
+spec:
+  compositeTypeRef:
+    apiVersion: example.upbound.io/v1alpha1
+    kind: PooledSecurityGroup
+  mode: Pipeline
+  pipeline:
+  # Compose a ResourceRequest (to draw a VPC id from the pool) and, once granted,
+  # a SecurityGroup in that VPC. The grant is read from the observed request child.
+  - step: compose-consumer
+    functionRef:
+      name: solutions-pool-consumercompose-consumer  # verified post-build
+  - step: crossplane-contrib-function-auto-ready
+    functionRef:
+      name: crossplane-contrib-function-auto-ready
