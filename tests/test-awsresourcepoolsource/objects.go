@@ -77,8 +77,14 @@ func (c testCase) build(composition object) metav1alpha1.CompositionTest {
 	}
 }
 
-// wantPool is the composed pool.
+// wantPool is the composed pool. It withholds the drifted items, and has no
+// list of them when there are none.
 func (c testCase) wantPool() object {
+	spec := object{"(sort(keys(@)))": []string{"inventory"}, "inventory": c.wantInventory}
+	if len(c.wantDrifted) > 0 {
+		spec["(sort(keys(@)))"] = []string{"inventory", "withheld"}
+		spec["withheld"] = c.wantDrifted
+	}
 	return object{
 		"apiVersion": apiVersion,
 		"kind":       "ResourcePool",
@@ -87,7 +93,7 @@ func (c testCase) wantPool() object {
 			"namespace":   c.namespace,
 			"annotations": object{resourceNameAnnotation: "pool"},
 		},
-		"spec": object{"(keys(@))": []string{"inventory"}, "inventory": c.wantInventory},
+		"spec": spec,
 	}
 }
 

@@ -25,6 +25,7 @@ type testCase struct {
 	name      string
 	xrPath    string   // of a pool in a file; if empty, the pool is made from inventory
 	inventory []string // of the pool, without xrPath
+	withheld  []string // of the pool, without xrPath; if nil, the pool has none
 	pool      string   // defaultPool if empty; with xrPath, the name in the file
 	namespace string   // defaultNamespace if empty; with xrPath, the one in the file
 
@@ -73,6 +74,9 @@ func (c testCase) build() metav1alpha1.CompositionTest {
 			"kind":       "ResourcePool",
 			"metadata":   object{"name": c.pool, "namespace": c.namespace},
 			"spec":       object{"inventory": c.inventory},
+		}
+		if c.withheld != nil {
+			xr["spec"].(object)["withheld"] = c.withheld
 		}
 		spec.Xr = &xr
 		if c.observedAllocations != nil {

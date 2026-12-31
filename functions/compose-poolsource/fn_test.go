@@ -176,6 +176,10 @@ func TestRunFunction(t *testing.T) {
 				status[k] = v
 			}
 			desired := queried(t, status)
+			spec := map[string]any{"inventory": tc.inventory}
+			if len(tc.drifted) > 0 {
+				spec["withheld"] = tc.drifted
+			}
 			desired.Resources = map[string]*fnv1.Resource{
 				// The name must not change: under another one Crossplane deletes the pool.
 				// Readiness is left to a later step.
@@ -183,7 +187,7 @@ func TestRunFunction(t *testing.T) {
 					"apiVersion": "example.upbound.io/v1alpha1",
 					"kind":       "ResourcePool",
 					"metadata":   map[string]any{"name": "account-vpcs", "namespace": "team-a"},
-					"spec":       map[string]any{"inventory": tc.inventory},
+					"spec":       spec,
 				}),
 			}
 			tc.condition.Type = "Drifted"

@@ -19,6 +19,7 @@ func req(name, created string) resourceRequest {
 func TestAllocate(t *testing.T) {
 	cases := map[string]struct {
 		inventory []string
+		withheld  []string
 		granted   map[string]string
 		requests  []resourceRequest
 		want      ledger
@@ -138,6 +139,34 @@ func TestAllocate(t *testing.T) {
 				total:       1,
 			},
 		},
+		"WithheldItemStaysWithItsRequest": {
+			inventory: []string{"vpc-a", "vpc-b"},
+			withheld:  []string{"vpc-a"},
+			granted:   map[string]string{"platform/req-1": "vpc-a"},
+			requests:  []resourceRequest{req("req-1", "t1"), req("req-2", "t0")},
+			want: ledger{
+				allocations: map[string]string{"platform/req-1": "vpc-a", "platform/req-2": "vpc-b"},
+				available:   []string{},
+				total:       2,
+			},
+		},
+		"WithheldItemOfDeletedRequestIsNotGranted": {
+			inventory: []string{"vpc-a"},
+			withheld:  []string{"vpc-a"},
+			granted:   map[string]string{"platform/deleted": "vpc-a"},
+			requests:  []resourceRequest{req("req-1", "t0")},
+			want:      ledger{allocations: map[string]string{}, available: []string{}, total: 1, pending: 1},
+		},
+		"WithheldItemThatIsNotInTheInventory": {
+			inventory: []string{"vpc-a"},
+			withheld:  []string{"vpc-b"},
+			requests:  []resourceRequest{req("req-1", "t0")},
+			want: ledger{
+				allocations: map[string]string{"platform/req-1": "vpc-a"},
+				available:   []string{},
+				total:       1,
+			},
+		},
 		"RequestOfAnotherPool": {
 			inventory: []string{"vpc-a", "vpc-b"},
 			granted:   map[string]string{"platform/theirs": "vpc-a"},
@@ -170,6 +199,7 @@ func TestAllocate(t *testing.T) {
 				namespace: testNamespace,
 				name:      testPool,
 				inventory: tc.inventory,
+				withheld:  tc.withheld,
 				granted:   tc.granted,
 				requests:  tc.requests,
 			})

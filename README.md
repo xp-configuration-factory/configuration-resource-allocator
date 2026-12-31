@@ -148,8 +148,9 @@ kubectl patch resourcepool account-pool --type=merge \
 | Field | Description |
 |-------|-------------|
 | `spec.inventory` | List of grantable item identifiers (deduped). Capacity = unique entries. |
+| `spec.withheld` | Items of the inventory that are no longer granted. A request that has one keeps it. An `AWSResourcePoolSource` lists [drifted items](#drift-policy-protectgrants) here. |
 | `status.allocations` | Ledger: `"<namespace>/<request>" → item`. |
-| `status.available` | Items not currently granted. |
+| `status.available` | Items that can be granted: no request has them, and they aren't in `spec.withheld`. |
 | `status.total` / `used` / `availableCount` / `pending` | Counts. |
 | condition `Exhausted` | `True` (`NoCapacity`) when `pending > 0`, else `False`. |
 
@@ -200,6 +201,7 @@ AWSResourcePoolSource  ──function-aws-query──▶  status.discovered = [{
         │  composes (ownerRef)                               │ extract itemField + protect-grants drift
         ▼                                                    ▼
 ResourcePool (same name)  ◀── spec.inventory = [vpc-…, vpc-…] ──┘
+                              spec.withheld  = the drifted ones
         ▲
         │  poolRef
 ResourceRequest  ──▶  Granted
@@ -284,9 +286,14 @@ query function and its spec differ.
 
 If a discovered item later vanishes from the query while it is still **granted**,
 the source keeps it in inventory (so the live grant never flaps) and flags it via
-`status.drifted` and a `Drifted` condition. Once the holding request is deleted,
-the orphan drops out on the next reconcile, unless another request waits for an
-item: the pool then grants the orphan to that one.
+`status.drifted` and a `Drifted` condition. The request that has the item keeps it,
+and no other request gets it: the source lists it in the pool's `spec.withheld`. Once
+the holding request is deleted, the orphan drops out on the next reconcile, also when
+other requests wait for an item. If the query returns the item again, it is an
+ordinary item again.
+
+An item counts as drifted from the first query that doesn't return it. Until then the
+pool doesn't know that it is gone, and may still grant it.
 
 This protects a grant from a change in AWS, not from deleting the source: that
 deletes the pool with all its grants.
@@ -302,7 +309,7 @@ deletes the pool with all its grants.
 | `spec.driftPolicy` | `ProtectGrants` (default; only supported value in v1alpha1). |
 | `status.discovered` | Result of the last successful query, `[{identifier, properties}, …]`. Large with `hydrate: "true"` and many resources. |
 | `status.inventoryCount` / `poolRef` | Item count fed to the pool / composed pool name. |
-| `status.drifted` | Granted items no longer returned by the query (retained). |
+| `status.drifted` | Granted items no longer returned by the query: retained for their requests, and granted to no other. |
 | condition `Drifted` | `True` (`OrphanedGrants`) when `status.drifted` is non-empty, else `False`. |
 
 ## Consuming a pool

@@ -4,7 +4,9 @@ A discovery layer that feeds **live cloud resource IDs** into the
 provider-agnostic allocation kernel (`ResourcePool` / `ResourceRequest`). A
 provider-specific Source XR queries the cloud (read-only) and **composes a
 generic `ResourcePool`** whose `inventory` is the set of discovered identifiers.
-Requests target that `ResourcePool` exactly as before — the kernel is untouched.
+Requests target that `ResourcePool` exactly as before. The kernel knows nothing of
+clouds or drift: the source tells it which items there are, and which of them not to
+grant any more.
 
 First implementation: **`AWSResourcePoolSource`**, backed by Yury Tsarev's
 [`function-aws-query`](https://github.com/upbound/function-aws-query)
@@ -19,9 +21,10 @@ and GCP follow the same shape.
     [function-aws-query] ─▶ status.discovered                   (opaque strings; allocate())
     [compose-poolsource] ─── composes ──▶ ResourcePool/account-vpcs
                                               ▲    spec.inventory: [vpc-…, …]
+                                              │    spec.withheld:  [the drifted ones]
                                               └── reads child status.allocations (drift)
 └──────────────────────────────────────────────────────────┘   └────────────────────────────┘
-                                  the contract = "a list of opaque strings"
+                                  the contract = lists of opaque strings
 ```
 
 - **Generic kernel + provider Sources.** The Source *composes* a `ResourcePool`
@@ -72,14 +75,20 @@ discovered  = ids from status.discovered (via itemField)
 granted     = values of child ResourcePool.status.allocations   (none on first reconcile)
 orphans     = granted − discovered          # granted-but-vanished-from-cloud
 inventory   = discovered ∪ orphans          # union, discovered order then orphans
+withheld    = orphans                        # the pool doesn't grant them anew
 drifted     = orphans                        # surfaced for the admin
 ```
 
 - Grants never flap because an item vanished from the cloud.
 - `Drifted=True` (reason `OrphanedGrants`, message lists the orphans) when
   `orphans` is non-empty; the items linger in inventory until their request is
-  deleted, then drop out on the next reconcile. They aren't withheld from other
-  requests: if one waits at that moment, the pool grants it the item.
+  deleted, then drop out on the next reconcile.
+- A drifted item is never granted anew. When its request is deleted, the pool frees the
+  item before the source can take it out of the inventory; `spec.withheld` is what keeps
+  the pool from giving it to a request that waits. The source sets that field only while
+  there are orphans.
+- An item counts as drifted from the first query that doesn't return it. Until then the
+  pool may still grant it.
 - The policy covers a change in the cloud only. Deleting the source deletes the pool,
   and every request loses its item.
 
@@ -171,7 +180,8 @@ input:
              an entry without a non-empty string there is left out
 2. drifted = the granted items that aren't in items, in the order of the request keys
 3. compose the ResourcePool, composition resource name "pool", with the name and the
-   namespace of the source and spec.inventory = items + drifted
+   namespace of the source, spec.inventory = items + drifted and, if drifted isn't
+   empty, spec.withheld = drifted
 4. write the status:
    inventoryCount = number of items in the inventory
    drifted

@@ -24,7 +24,7 @@ spec:
       jsonPath: .status.used
     - name: AVAILABLE
       type: integer
-      description: Number of items that are free
+      description: Number of items that can be granted
       jsonPath: .status.availableCount
     - name: PENDING
       type: integer
@@ -63,6 +63,23 @@ spec:
                 type: array
                 items:
                   type: string
+              withheld:
+                description: |
+                  Items of the inventory that are no longer granted. A request that has
+                  one keeps it, and once that request is deleted, no other gets it. An
+                  item that isn't in the inventory has no effect here.
+                  An AWSResourcePoolSource lists the items here that it keeps only
+                  because they are granted. In a pool that a source composes, leave this
+                  list to the source.
+                type: array
+                # The bounds are wide on purpose: a source sets this list, and if it were
+                # refused, the source could no longer update its pool.
+                maxItems: 50000
+                x-kubernetes-list-type: set
+                items:
+                  type: string
+                  pattern: '^[\s\S]+$'
+                  maxLength: 4096
           status:
             description: ResourcePoolStatus defines the observed state of ResourcePool.
             type: object
@@ -83,7 +100,9 @@ spec:
                 additionalProperties:
                   type: string
               available:
-                description: Inventory items not currently granted to any request.
+                description: |
+                  Inventory items that can be granted: no request has them, and they
+                  aren't in spec.withheld.
                 type: array
                 items:
                   type: string
@@ -94,7 +113,7 @@ spec:
                 description: Number of inventory items currently granted.
                 type: integer
               availableCount:
-                description: Number of inventory items currently free.
+                description: Number of items in available.
                 type: integer
               pending:
                 description: Number of matching requests that could not be granted.

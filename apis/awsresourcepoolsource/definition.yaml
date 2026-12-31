@@ -125,9 +125,11 @@ spec:
                   What happens to an item that is granted when the query no longer
                   returns it. ProtectGrants (the only supported policy in v1alpha1) keeps
                   it in the inventory for as long as it is granted, lists it in
-                  status.drifted and sets the condition Drifted. The item isn't withheld
-                  from other requests: if its request is deleted while others wait, the
-                  pool grants it to the next one.
+                  status.drifted and sets the condition Drifted. The request that has the
+                  item keeps it, and no other request gets it: once that request is
+                  deleted, the item leaves the inventory. This starts with the first
+                  query that doesn't return the item. Until then the pool may still grant
+                  it.
                 type: string
                 enum:
                 - ProtectGrants

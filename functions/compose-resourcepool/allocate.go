@@ -9,7 +9,7 @@ import (
 // ledger is who has which item of the pool.
 type ledger struct {
 	allocations map[string]string // item by the key of the request that has it
-	available   []string          // the free items, in the order of the inventory
+	available   []string          // the items that can be granted, in the order of the inventory
 	total       int               // the items of the inventory, without duplicates
 	pending     int               // the requests that wait for an item
 }
@@ -20,8 +20,8 @@ func (r resourceRequest) key() string { return r.namespace + "/" + r.name }
 
 // allocate grants the items of the pool. A request keeps the item it has for as
 // long as the request exists and the item is in the inventory. The free items go
-// to the other requests, the oldest first. The same input always gives the same
-// ledger.
+// to the other requests, the oldest first, but for those that are withheld. The
+// same input always gives the same ledger.
 func allocate(in *input) ledger {
 	var inventory []string
 	inInventory := map[string]bool{}
@@ -56,10 +56,15 @@ func allocate(in *input) ledger {
 		}
 	}
 
+	withheld := map[string]bool{}
+	for _, item := range in.withheld {
+		withheld[item] = true
+	}
+
 	// Not nil when nothing is free: the status has an empty list then.
 	available := []string{}
 	for _, item := range inventory {
-		if !taken[item] {
+		if !taken[item] && !withheld[item] {
 			available = append(available, item)
 		}
 	}

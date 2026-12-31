@@ -17,13 +17,21 @@ const keyPool resource.Name = "pool"
 type pool struct{ noValidate }
 
 func (pool) Build(in *input) (built, error) {
+	spec := &examplev1alpha1.ResourcePoolSpec{
+		// Also when it is empty: the pool's API requires the field.
+		Inventory: &in.inventory.items,
+	}
+	// The pool can't tell a drifted item from another one. Without this it would
+	// grant it to the next request once the one that has it is deleted.
+	if len(in.inventory.drifted) > 0 {
+		spec.Withheld = &in.inventory.drifted
+	}
 	resources, err := toComposedResources(map[resource.Name]any{
 		keyPool: &examplev1alpha1.ResourcePool{
 			APIVersion: ptr.To(examplev1alpha1.ResourcePoolAPIVersionexampleUpboundIoV1Alpha1),
 			Kind:       ptr.To(examplev1alpha1.ResourcePoolKindResourcePool),
 			Metadata:   &metav1.ObjectMeta{Name: &in.name, Namespace: &in.namespace},
-			// Also when it is empty: the pool's API requires the field.
-			Spec: &examplev1alpha1.ResourcePoolSpec{Inventory: &in.inventory.items},
+			Spec:       spec,
 		},
 	})
 	return built{resources: resources}, err

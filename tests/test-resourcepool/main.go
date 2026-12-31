@@ -19,6 +19,8 @@ func main() {
 		grantReclaimed(),
 		itemRemoved(),
 		itemRemovedNoneFree(),
+		withheldFreed(),
+		withheldHeld(),
 		oldestFirst(),
 		sameAgeByName(),
 		duplicateItems(),
@@ -165,6 +167,55 @@ func itemRemovedNoneFree() metav1alpha1.CompositionTest {
 			availableCount: 0,
 			pending:        1,
 			exhausted:      noCapacity("1 request(s) pending; 0 item(s) available of 1"),
+		},
+	}.build()
+}
+
+// withheldFreed: the request "deleted" had subnet-0, which is in the inventory
+// only because it was granted. The request that waits doesn't get it.
+func withheldFreed() metav1alpha1.CompositionTest {
+	return testCase{
+		name:                "test-resourcepool-withheld-freed",
+		inventory:           []string{"subnet-1", "subnet-0"},
+		withheld:            []string{"subnet-0"},
+		observedAllocations: map[string]string{"team-a/deleted": "subnet-0", "team-a/holder": "subnet-1"},
+		requests: []object{
+			request("holder", "2026-01-01T00:00:00Z"),
+			request("waiting", "2026-01-01T00:00:01Z"),
+		},
+		want: ledger{
+			allocations:    map[string]string{"team-a/holder": "subnet-1"},
+			available:      []string{},
+			total:          2,
+			used:           1,
+			availableCount: 0,
+			pending:        1,
+			exhausted:      noCapacity("1 request(s) pending; 0 item(s) available of 2"),
+		},
+	}.build()
+}
+
+// withheldHeld: a withheld item stays with the request that has it, also when
+// another item is free. subnet-0 is withheld as well, but nobody has it: it
+// isn't available, and the new request gets the item after it.
+func withheldHeld() metav1alpha1.CompositionTest {
+	return testCase{
+		name:                "test-resourcepool-withheld-held",
+		inventory:           []string{"subnet-0", "subnet-1", "subnet-2", "subnet-3"},
+		withheld:            []string{"subnet-2", "subnet-0"},
+		observedAllocations: map[string]string{"team-a/holder": "subnet-2"},
+		requests: []object{
+			request("new", "2026-01-01T00:00:00Z"),
+			request("holder", "2026-01-01T00:00:01Z"),
+		},
+		want: ledger{
+			allocations:    map[string]string{"team-a/holder": "subnet-2", "team-a/new": "subnet-1"},
+			available:      []string{"subnet-3"},
+			total:          4,
+			used:           2,
+			availableCount: 1,
+			pending:        0,
+			exhausted:      capacityAvailable("2 granted, 1 available of 4"),
 		},
 	}.build()
 }

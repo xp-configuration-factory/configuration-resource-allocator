@@ -163,7 +163,8 @@ func unusableEntries() testCase {
 // In the two cases with an observed pool the query's result stays in the XR: with
 // a copy of the XR in extraResources the pool would silently not be observed.
 
-// drifted: vpc-0a1b2c is granted, and the query doesn't return it any more.
+// drifted: vpc-0a1b2c is granted, and the query doesn't return it any more. The
+// pool keeps it for its request, and is told not to grant it again.
 func drifted() testCase {
 	return testCase{
 		name:       "test-awsresourcepoolsource-drifted",

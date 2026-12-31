@@ -24,6 +24,7 @@ type input struct {
 	name      string // the pool's
 
 	inventory []string          // spec.inventory, which may have duplicates
+	withheld  []string          // spec.withheld: items that are not granted anew
 	granted   map[string]string // the ledger of the last run, from the pool's own status
 	requests  []resourceRequest // what Crossplane found for lookups
 
@@ -58,10 +59,12 @@ func newInput(req *fnv1.RunFunctionRequest) (*input, error) {
 		return nil, errors.Wrap(err, "cannot get required resources")
 	}
 
+	spec := ptr.Deref(xr.Spec, examplev1alpha1.ResourcePoolSpec{})
 	in := &input{
 		namespace: oxr.Resource.GetNamespace(),
 		name:      oxr.Resource.GetName(),
-		inventory: ptr.Deref(ptr.Deref(xr.Spec, examplev1alpha1.ResourcePoolSpec{}).Inventory, nil),
+		inventory: ptr.Deref(spec.Inventory, nil),
+		withheld:  ptr.Deref(spec.Withheld, nil),
 		// null, which the API allows, is an empty ledger.
 		granted: ptr.Deref(ptr.Deref(xr.Status, examplev1alpha1.ResourcePoolStatus{}).Allocations, nil),
 	}
