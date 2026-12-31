@@ -131,13 +131,13 @@ def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
         }
     )
 
-    rsp.desired.composite.resource.update(
+    # Add to the status that the query's step wrote. Updating "status" on the
+    # resource itself would replace it as a whole, status.discovered included.
+    rsp.desired.composite.resource.get_or_create_struct("status").update(
         {
-            "status": {
-                "inventoryCount": len(inventory),
-                "drifted": drifted,
-                "poolRef": name,
-            }
+            "inventoryCount": len(inventory),
+            "drifted": drifted,
+            "poolRef": name,
         }
     )
 

@@ -87,8 +87,14 @@ spec:
             properties:
               discovered:
                 description: |
-                  Raw query result written by function-aws-query (list of
-                  {identifier, properties} entries). Preserved as-is.
+                  Result of the last successful query, as AWS returned it: a
+                  list of {identifier, properties} entries, empty when nothing
+                  was found. Not set until the first query has succeeded.
+                  With hydrate: "true" in spec.parameters, or without hydrate,
+                  properties is the full model of every resource found. Many
+                  resources then make a large object, and etcd refuses one
+                  over about 1.5 MB. hydrate: "false" keeps it small: little
+                  more than the identifiers.
                 type: array
                 nullable: true
                 items:

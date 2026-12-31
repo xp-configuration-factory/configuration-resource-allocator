@@ -57,8 +57,30 @@ def _test(
     drifted,
     condition,
     observedPool=None,
+    earlierStatus=None,
 ):
-    """One render of a source: the pool it composes, and its own status."""
+    """One render of a source: the pool it composes, and its own status.
+
+    The render merges the status of xr into the result, so what a function drops
+    from it still shows. With earlierStatus, the rest of the status that an
+    earlier reconcile left, xr has no status. A copy of it in extraResources has
+    it instead: the functions get the copy, the rendered status is exactly what
+    they return, and status.discovered is asserted too.
+    """
+    xr = {
+        "apiVersion": API_VERSION,
+        "kind": "AWSResourcePoolSource",
+        "metadata": {"name": source, "namespace": namespace},
+        "spec": spec,
+    }
+    status = {"discovered": discovered}
+    if earlierStatus is None:
+        xr["status"] = status
+        extraResources = None
+        returned = {}
+    else:
+        extraResources = [{**xr, "status": {**earlierStatus, **status}}]
+        returned = status
     return compositiontest.CompositionTest(
         metadata=k8s.ObjectMeta(name=name),
         spec=compositiontest.Spec(
@@ -66,13 +88,8 @@ def _test(
             xrdPath="apis/awsresourcepoolsource/definition.yaml",
             timeoutSeconds=120,
             validate=False,
-            xr={
-                "apiVersion": API_VERSION,
-                "kind": "AWSResourcePoolSource",
-                "metadata": {"name": source, "namespace": namespace},
-                "spec": spec,
-                "status": {"discovered": discovered},
-            },
+            xr=xr,
+            extraResources=extraResources,
             observedResources=[observedPool] if observedPool else None,
             assertResources=[
                 {
@@ -104,6 +121,7 @@ def _test(
                         }
                     },
                     "status": {
+                        **returned,
                         "inventoryCount": len(inventory),
                         "drifted": drifted,
                         "poolRef": source,
@@ -135,6 +153,49 @@ test_in_sync = _test(
         "status": "False",
         "reason": "InSync",
         "message": "2 item(s) discovered; inventory matches the query",
+    },
+)
+
+# The result of the query stays in the status as it is, next to what the source
+# adds. Its own fields and its condition are new, whatever they were before.
+test_discovered = _test(
+    "test-awsresourcepoolsource-discovered",
+    source="shared-vpcs",
+    namespace="team-b",
+    spec={"region": "eu-west-1", "parameters": {"typeName": "AWS::EC2::VPC"}},
+    discovered=[
+        {
+            "identifier": "vpc-0c7d8e",
+            "properties": {
+                "CidrBlock": "10.2.0.0/16",
+                "EnableDnsSupport": True,
+                "Tags": [{"Key": "pool", "Value": "shared"}],
+            },
+        },
+        {"identifier": "vpc-0f9a0b", "properties": {"CidrBlock": "10.3.0.0/16"}},
+        {"identifier": "without-properties"},
+    ],
+    earlierStatus={
+        "inventoryCount": 1,
+        "drifted": ["vpc-0a1b2c"],
+        "poolRef": "another-pool",
+        "conditions": [
+            {
+                "type": "Drifted",
+                "status": "True",
+                "reason": "OrphanedGrants",
+                "message": "1 granted item(s) no longer returned by the query, "
+                "retained in inventory: ['vpc-0a1b2c']",
+                "lastTransitionTime": "2026-01-01T00:00:00Z",
+            }
+        ],
+    },
+    inventory=["vpc-0c7d8e", "vpc-0f9a0b", "without-properties"],
+    drifted=[],
+    condition={
+        "status": "False",
+        "reason": "InSync",
+        "message": "3 item(s) discovered; inventory matches the query",
     },
 )
 
