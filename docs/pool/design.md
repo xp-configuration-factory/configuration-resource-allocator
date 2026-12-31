@@ -15,12 +15,13 @@ coordination.
 | Topology | **Single namespace** — pool and requests co-located; both `scope: Namespaced` |
 | Request shape | **Homogeneous** — request asks for *one* item, gets the next available |
 | Exhaustion | **Pending** until capacity appears |
-| Reclamation | **Reclaim + auto-promote (FIFO)** — a deleted request frees its item; the oldest Pending request is promoted automatically |
+| Reclamation | **Reclaim + auto-promote (FIFO)** — a deleted request frees its item; the oldest Pending request is promoted automatically. An item in `spec.withheld` is the exception: no other request gets it |
 | Discovery | **`poolRef` label on the request**, which the pool selects by |
 | Item shape | **Simple string** (resource ID or CIDR) |
 
 **Combined exhaustion rule:** a Pending request is granted as soon as capacity
-appears — from a reclaimed item *or* from an admin expanding `inventory`.
+appears — from a reclaimed item that isn't withheld *or* from an admin expanding
+`inventory`.
 
 ## Architecture
 
@@ -43,8 +44,9 @@ ResourceRequest  ──reads its own grant from pool.status──►  sets statu
 
 Allocation is **deterministic + sticky**: the pool function reads its *own*
 prior `status.allocations` from observed state, retains still-valid grants,
-reclaims freed ones, then fills free items to ungranted requests ordered by
-`(creationTimestamp, name)`. This prevents grant flapping across reconciles.
+reclaims freed ones, then fills free items that aren't withheld to ungranted
+requests ordered by `(creationTimestamp, name)`. This prevents grant flapping across
+reconciles.
 
 ### Discovery: the `poolRef` label (single source of truth)
 
@@ -107,6 +109,10 @@ spec:
                 type: array
                 description: Admin-curated list of grantable resource IDs/CIDRs.
                 items: { type: string }
+              withheld:          # optional; an AWSResourcePoolSource sets it in its pool
+                type: array
+                description: Items of the inventory that are no longer granted. A request that has one keeps it.
+                items: { type: string }
           status:
             type: object
             properties:
@@ -117,7 +123,7 @@ spec:
                 additionalProperties: { type: string }
               available:
                 type: array
-                description: Inventory items not currently granted.
+                description: Inventory items that no request has and that aren't in spec.withheld.
                 items: { type: string }
               total:        { type: integer }
               used:         { type: integer }
@@ -195,7 +201,10 @@ spec: {}
 
 **ResourcePool**
 - `status.allocations` — map `<namespace>/<name>` → item (the ledger; source of truth)
-- `status.available` — free items; `total` / `used` / `availableCount` / `pending` counts
+- `status.available` — items that can be granted: no request has them, and they aren't
+  in `spec.withheld`
+- `status.total` / `used` / `availableCount` / `pending` — counts; `total` includes the
+  withheld items, so it can be more than `used` + `availableCount`
 - Condition `Exhausted=True` (reason `NoCapacity`) when `pending > 0`; else
   `Exhausted=False` (reason `CapacityAvailable`)
 
@@ -213,6 +222,7 @@ spec: {}
 input:
   name, namespace   of the pool
   inventory         spec.inventory
+  withheld          spec.withheld, empty if the pool has none
   prior             status.allocations of the observed pool, {request key: item}
   requests          the required resources: ResourceRequests in the namespace with
                     the label poolRef = name
@@ -223,9 +233,10 @@ input:
 
 1. keep the grants that are still valid:
    allocations = the entries of prior whose request exists and whose item is in inventory,
-                 each item once
+                 each item once; a withheld item, too, stays with its request
 
-2. available   = the items of inventory that nobody has, in its order
+2. available   = the items of inventory that nobody has and that aren't in withheld,
+                 in its order
 
 3. waiting     = the requests without an allocation, the oldest first:
                  by creationTimestamp, then by name
@@ -235,7 +246,7 @@ input:
 
 5. write the status:
    allocations, available
-   total          = number of items in inventory
+   total          = number of items in inventory, the withheld ones included
    used           = number of allocations
    availableCount = number of items in available
    pending        = number of requests still without an item
@@ -245,9 +256,10 @@ input:
 The function sets no other condition; `Ready` comes from `function-auto-ready`. The
 algorithm is `allocate` in `functions/compose-resourcepool/allocate.go`.
 
-Idempotent: same inventory + same set of live requests ⇒ same ledger. Reclaim and
-auto-promotion are a natural consequence of step 1 (drop dead grants) + step 4
-(fill from freed `available`).
+Idempotent: while the inventory, the withheld items and the live requests stay the
+same, so does the ledger. Reclaim and auto-promotion are a natural consequence of
+step 1 (drop dead grants) + step 4 (fill from freed `available`). A withheld item
+whose request is deleted doesn't get into `available`, so no other request gets it.
 
 ## Request function algorithm (`compose-resourcerequest`)
 
@@ -333,7 +345,8 @@ expand inventory: [vpc-A, vpc-B, vpc-C] + new req-4
   (grant reader), both in Go. The pure logic is in `allocate` and `resolve`.
 - **Unit tests** of both functions: empty and partly filled pools, exhaustion, FIFO,
   sticky grants, reclaim and promotion, expansion, duplicates, removal of an in-use
-  item, requests of other pools and namespaces, grants of deleted requests. Run
+  item, withheld items (held, freed, not in the inventory), requests of other pools
+  and namespaces, grants of deleted requests. Run
   `up project build` first, which generates the Go models they import, and then
   `go test ./...` in the function's directory.
 - **Composition tests**, `tests/test-resourcepool/` and `tests/test-resourcerequest/`:
