@@ -16,13 +16,20 @@ spec:
     schema:
       openAPIV3Schema:
         description: |
-          AWSResourcePoolSource discovers live AWS resources (via the read-only
-          function-aws-query) and feeds their identifiers into a ResourcePool of
-          the same name, which it composes as a child. It is the AWS adapter of
-          the provider-agnostic discovery layer: the allocation kernel
-          (ResourcePool / ResourceRequest) is unchanged, and ResourceRequests
-          target the composed ResourcePool exactly as if its inventory were
-          hand-curated.
+          AWSResourcePoolSource lists the AWS resources of one type in a region
+          and composes a ResourcePool of the same name, in the same namespace,
+          with what it found as the inventory. ResourceRequests target that pool
+          exactly as if its inventory were curated by hand. The query only reads
+          from AWS.
+
+          The query takes its AWS credentials from the Secret aws-creds in the
+          namespace crossplane-system: the key credentials holds an AWS
+          credentials file with a [default] profile. While the Secret is missing
+          or the query fails, the source is Synced=False and changes nothing: an
+          existing pool stays as it is, and a new source composes none.
+
+          Deleting the source deletes its pool, and the requests of that pool
+          lose their items.
         type: object
         properties:
           spec:
@@ -38,18 +45,29 @@ spec:
                 type: string
               parameters:
                 description: |
-                  Passthrough query parameters for function-aws-query (resolved
-                  via parametersRef: spec.parameters). For Cloud Control
-                  ListResources, set typeName (e.g. AWS::EC2::VPC) and optionally
-                  hydrate ("false" = identifiers only, fastest/least IAM).
+                  What to query, as parameters of a ListResources call of the AWS Cloud
+                  Control API. Every value is a string. These keys count:
+                  - typeName: the resource type, e.g. AWS::EC2::VPC. The query fails
+                    without it, although this schema doesn't require it.
+                  - hydrate: "true", which is also what a missing hydrate means, reads
+                    every resource in full, with a call for each. "false" only lists
+                    them: that is faster and needs fewer IAM permissions, but AWS then
+                    returns little more than the identifiers.
+                  - resourceModel: a JSON object of properties that selects the resources
+                    to list. Some resource types can't be listed without it.
+                  - roleArn: ARN of the IAM role that Cloud Control uses for the query.
                 type: object
                 additionalProperties:
                   type: string
               filters:
                 description: |
-                  Optional query filters (resolved via filtersRef: spec.filters).
-                  Interpretation depends on the AWS query; for Cloud Control they
-                  match client-side against hydrated properties (tags/attributes).
+                  Keeps only the resources that match every filter. Without filters, all
+                  of them are kept.
+                  Filters are applied to the properties that AWS has returned, so they
+                  need hydrate: "true" in spec.parameters, or no hydrate. With
+                  hydrate: "false" the tags and most properties are missing. A filter on
+                  one of those matches nothing, and the inventory is then empty but for
+                  the items that are granted.
                 type: array
                 items:
                   type: object
@@ -58,25 +76,41 @@ spec:
                   - values
                   properties:
                     name:
+                      description: |
+                        What to compare: a top-level property of the resource, named as
+                        AWS returns it (e.g. CidrBlock), or tag:<key> for the value of a
+                        tag. Upper and lower case differ. A resource without the
+                        property or the tag is left out.
+                        Tags are read from the property Tags if it is a list of Key and
+                        Value. A type that has its tags in another form can't be
+                        filtered by them.
                       type: string
                     values:
+                      description: |
+                        The values that match. The resource must have one of them,
+                        exactly as written. An empty list matches nothing.
                       type: array
                       items:
                         type: string
               itemField:
                 description: |
-                  Dot-path extracted from each discovered entry to form an
-                  inventory item. Defaults to "identifier" (the resource ID).
-                  Use e.g. "properties.CidrBlock" for CIDR pools (requires
-                  hydrate: "true").
+                  Where the inventory item is in each entry of status.discovered, as a
+                  path with dots. The default, identifier, is the primary identifier of
+                  the resource in AWS; for a VPC that is its ID. Use e.g.
+                  properties.CidrBlock for a pool of CIDR blocks. Most properties need
+                  hydrate: "true" in spec.parameters, or no hydrate.
+                  An entry that doesn't have the field, or in which it isn't a non-empty
+                  string, is left out without a message.
                 type: string
                 default: identifier
               driftPolicy:
                 description: |
-                  How to reconcile inventory against grants when a discovered item
-                  vanishes from AWS. ProtectGrants (the only supported policy in
-                  v1alpha1) never removes an item that is currently granted; it
-                  surfaces it via status.drifted and the Drifted condition.
+                  What happens to an item that is granted when the query no longer
+                  returns it. ProtectGrants (the only supported policy in v1alpha1) keeps
+                  it in the inventory for as long as it is granted, lists it in
+                  status.drifted and sets the condition Drifted. The item isn't withheld
+                  from other requests: if its request is deleted while others wait, the
+                  pool grants it to the next one.
                 type: string
                 enum:
                 - ProtectGrants
@@ -87,9 +121,10 @@ spec:
             properties:
               discovered:
                 description: |
-                  Result of the last successful query, as AWS returned it: a
-                  list of {identifier, properties} entries, empty when nothing
-                  was found. Not set until the first query has succeeded.
+                  Result of the last successful query: a list of
+                  {identifier, properties} entries with the properties as AWS returned
+                  them, one for each resource that matches spec.filters. Empty when
+                  nothing was found. Not set until the first query has succeeded.
                   With hydrate: "true" in spec.parameters, or without hydrate,
                   properties is the full model of every resource found. Many
                   resources then make a large object, and etcd refuses one

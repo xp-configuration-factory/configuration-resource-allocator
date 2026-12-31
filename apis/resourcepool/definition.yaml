@@ -18,9 +18,15 @@ spec:
         description: |
           ResourcePool is an authoritative allocator for a fixed inventory of
           shared, exhaustible resources (e.g. VPC IDs, subnet IDs, CIDRs) within
-          a single account / Control Plane. It grants inventory items to
-          ResourceRequests that reference it, recording the grant ledger in its
-          status. Modeled on cert-manager's CertificateRequest pattern.
+          a single account / Control Plane. It grants inventory items to the
+          ResourceRequests in its namespace that name it in their poolRef label,
+          recording the grant ledger in its status. Modeled on cert-manager's
+          CertificateRequest pattern.
+
+          A request gets one item; when several wait, the oldest is served first.
+          It keeps the item for as long as the request exists and names this pool,
+          and the item is in the inventory. Items are plain strings: the pool
+          creates and checks nothing in a cloud.
         type: object
         properties:
           spec:
@@ -31,10 +37,12 @@ spec:
             properties:
               inventory:
                 description: |
-                  Admin-curated list of grantable resource identifiers (IDs or
-                  CIDRs). Capacity of the pool equals the number of unique
-                  entries. Expanding this list frees capacity for pending
-                  requests; removing an in-use entry reclaims that grant.
+                  The items that can be granted, e.g. resource IDs or CIDRs. Duplicates
+                  count once. In a pool that an AWSResourcePoolSource composes, the
+                  source sets this list and overwrites edits.
+                  Items that are added go to waiting requests. An item that is taken out
+                  while a request holds it is taken from that request, which gets another
+                  free item or, if there is none, waits.
                 type: array
                 items:
                   type: string
@@ -45,8 +53,10 @@ spec:
               allocations:
                 description: |
                   Grant ledger. Maps a request key ("<namespace>/<name>") to the
-                  inventory item granted to it. This is the source of truth that
-                  ResourceRequests read to discover their grant.
+                  inventory item granted to it. ResourceRequests read their item from
+                  here. It is the only record of who has what: a pool that is deleted and
+                  made again starts without it, and may grant a request another item than
+                  before.
                 type: object
                 # nullable so the cleared (zero-grant) state is valid: an empty
                 # map serializes to null over the function/status apply path, and

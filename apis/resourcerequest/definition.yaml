@@ -26,6 +26,13 @@ spec:
           single source of truth: the pool selects its requests by it, and this
           request reads it to look up its own grant. The referenced pool must be
           in the same namespace.
+
+          The condition Granted says whether the request has an item. Ready
+          doesn't: it says only that the request was processed, so a request that
+          waits is Ready too. While a request waits, Granted is False, with the
+          reason NoPoolRef (it has no poolRef label), PoolNotFound (there is no
+          such pool in its namespace) or Pending (the pool has granted it nothing).
+          When several requests wait for a pool, the oldest is served first.
         type: object
         properties:
           spec:
@@ -38,10 +45,15 @@ spec:
             type: object
             properties:
               granted:
-                description: The inventory item granted to this request, if any.
+                description: |
+                  The inventory item granted to this request. Missing while the request
+                  waits. It can change: when the item is taken out of the pool's
+                  inventory, or the pool is deleted and made again, the request may get
+                  another item or have to wait.
                 type: string
               phase:
-                description: 'Allocation phase: Granted or Pending.'
+                description: |
+                  Allocation phase: Granted, or Pending while the request has no item.
                 type: string
                 enum:
                 - Granted
