@@ -11,9 +11,10 @@ spec:
   - functionRef:
       name: solutions-poolcompose-resourcepool
     step: compose-resourcepool
-    # No static requiredResources: the function selects its own requests
-    # dynamically via require_resources(match_labels={pool: <own-name>}), which
-    # can use this pool's name at runtime. Crossplane re-invokes with them.
+    # No static requiredResources: what to look up depends on the pool's name.
+    # The function returns a ResourceSelector in its response's requirements, for
+    # the ResourceRequests in the pool's namespace with the label
+    # poolRef: <pool's name>. Crossplane calls it again with what it found.
   - functionRef:
       name: crossplane-contrib-function-auto-ready
     step: crossplane-contrib-function-auto-ready

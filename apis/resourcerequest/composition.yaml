@@ -11,8 +11,11 @@ spec:
   - functionRef:
       name: solutions-poolcompose-resourcerequest
     step: compose-resourcerequest
-    # No static requiredResources: the function reads its poolRef label and
-    # fetches that single pool dynamically via require_resources(match_name=...).
+    # No static requiredResources: what to look up depends on the request's label
+    # poolRef. The function returns a ResourceSelector in its response's
+    # requirements, for the ResourcePool of that name in the request's namespace.
+    # Crossplane calls it again with what it found. Without the label it asks for
+    # nothing.
   - functionRef:
       name: crossplane-contrib-function-auto-ready
     step: crossplane-contrib-function-auto-ready
