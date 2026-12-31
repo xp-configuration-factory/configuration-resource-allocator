@@ -4,3 +4,6 @@ _output
 .up
 __pycache__/
 *.pyc
+
+# The function's binary, as go build writes it
+functions/compose-resourcepool/compose-resourcepool
