@@ -13,6 +13,19 @@ spec:
   versions:
   - name: v1alpha1
     referenceable: true
+    additionalPrinterColumns:
+    - name: POOL
+      type: string
+      description: Name of the ResourcePool that the request asks, from its label poolRef
+      jsonPath: .metadata.labels.poolRef
+    - name: PHASE
+      type: string
+      description: Granted, or Pending while the request has no item
+      jsonPath: .status.phase
+    - name: GRANTED
+      type: string
+      description: The item that the request has. Empty while it waits
+      jsonPath: .status.granted
     schema:
       openAPIV3Schema:
         description: |

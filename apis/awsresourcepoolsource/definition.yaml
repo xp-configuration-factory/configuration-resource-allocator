@@ -13,6 +13,23 @@ spec:
   versions:
   - name: v1alpha1
     referenceable: true
+    additionalPrinterColumns:
+    - name: REGION
+      type: string
+      description: AWS region that is queried
+      jsonPath: .spec.region
+    - name: TYPE
+      type: string
+      description: AWS resource type that is queried
+      jsonPath: .spec.parameters.typeName
+    - name: ITEMS
+      type: integer
+      description: Number of items in the inventory of the composed ResourcePool
+      jsonPath: .status.inventoryCount
+    - name: DRIFTED
+      type: string
+      description: True while an item is granted that the query no longer returns
+      jsonPath: .status.conditions[?(@.type=="Drifted")].status
     schema:
       openAPIV3Schema:
         description: |

@@ -13,6 +13,23 @@ spec:
   versions:
   - name: v1alpha1
     referenceable: true
+    additionalPrinterColumns:
+    - name: TOTAL
+      type: integer
+      description: Number of unique items in the inventory
+      jsonPath: .status.total
+    - name: USED
+      type: integer
+      description: Number of items that are granted to a request
+      jsonPath: .status.used
+    - name: AVAILABLE
+      type: integer
+      description: Number of items that are free
+      jsonPath: .status.availableCount
+    - name: PENDING
+      type: integer
+      description: Number of requests that wait for an item of this pool
+      jsonPath: .status.pending
     schema:
       openAPIV3Schema:
         description: |
