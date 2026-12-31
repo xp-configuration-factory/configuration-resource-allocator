@@ -12,10 +12,30 @@ spec:
     kind: Function
     package: xpkg.upbound.io/upbound/function-aws-query
     version: '>=v0.0.0'
-  description: This is where you can describe your project.
+  description: Grants shared resources of which there is a fixed number, such as VPC
+    IDs, subnets or CIDR blocks. A pool holds the items, listed by hand or found in
+    AWS, and each request gets one of them. For Crossplane v2, with namespaced composite
+    resources.
   license: Apache-2.0
-  maintainer: Upbound User <user@example.com>
+  maintainer: Upbound <support@upbound.io>
   readme: |
-    This is where you can add a readme for your project.
+    This configuration hands out things of which there is a fixed number, such as VPC IDs,
+    subnet IDs or CIDR blocks, so that no two requests to a pool get the same one. It has three
+    namespaced APIs:
+
+    - `ResourcePool` holds the items, and its status says who has which.
+    - `ResourceRequest` asks a pool in its namespace for one item, by the label `poolRef`. The
+      oldest request is served first, and the item is in `status.granted`.
+    - `AWSResourcePoolSource` lists the resources of one type in an AWS region and makes a
+      `ResourcePool` with them. It needs static AWS keys in the Secret `aws-creds` in
+      `crossplane-system`.
+
+    An item is a plain string: nothing is created, reserved or checked in a cloud. A request that
+    waits is `Ready` too, so wait for its condition `Granted`. A request loses its item when the
+    item is taken out of the pool, or when the pool is deleted.
+
+    The README in
+    [the GitHub repository](https://github.com/upbound/configuration-resource-allocator) has the
+    details and examples.
   repository: xpkg.upbound.io/solutions/pool
-  source: github.com/upbound/project-template-scratch
+  source: github.com/upbound/configuration-resource-allocator

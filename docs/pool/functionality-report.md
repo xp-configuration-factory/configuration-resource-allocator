@@ -4,7 +4,7 @@ Acid test of the composition logic, run against a **live** local control plane
 (`kind-up-pool`, Crossplane v2.3.1), plus the pure-logic unit tests. Reconciles
 are forced via an annotation poke so allocation *logic* is exercised
 deterministically (auto-trigger latency is a separate property — the system also
-self-heals on its own within the reconcile interval).
+converges on its own, usually within seconds and at worst after about a minute).
 
 Harness: `tests/acid-test-pool.sh` · raw results: `/tmp/acid-results.tsv`
 
@@ -15,7 +15,10 @@ grants, every inventory mutation, cross-pool and cross-namespace isolation,
 lifecycle ordering, move-between-pools, drain-to-empty, and scale all behave as
 designed.
 
-Pure unit tests: **19/19 pass** (13 `allocate`, 6 `resolve`).
+Pure unit tests at the time of this run: **19/19 pass** (13 `allocate`, 6 `resolve`).
+The current ones are the Go tests in `functions/compose-resourcepool/` and
+`functions/compose-resourcerequest/`; run them with `go test ./...` in each directory,
+after `up project build`.
 
 ## Results by group
 
@@ -63,13 +66,16 @@ Pure unit tests: **19/19 pass** (13 `allocate`, 6 `resolve`).
 
 ## Notes
 
-- **Validation runs only on a live API server.** `up test` and the unit tests
-  render the function but never apply to a real control plane, so OpenAPI status
-  validation isn't exercised there. The drain-to-empty path (J1) — where a pool's
-  ledger is cleared — is therefore covered by the live acid test specifically.
+- **Validation runs only on a live API server.** The composition tests
+  (`up test run tests/*`) and the unit tests run the function but never apply to a
+  real control plane, so OpenAPI status validation isn't exercised there. The
+  end-to-end test (`--e2e`) does apply, but only grants two items. The drain-to-empty
+  path (J1) — where a pool's ledger is cleared — is therefore covered by the live acid
+  test specifically.
   `status.allocations` is declared `nullable` so a cleared ledger validates.
-- **Convergence is eventual**, within the composite reconcile interval, as
-  expected for status-mediated coordination.
+- **Convergence is eventual**, as expected for status-mediated coordination: usually
+  within seconds. When many requests come at once, Crossplane's circuit breaker limits
+  how often the pool runs, and some wait for about a minute.
 
 ## What's solid
 

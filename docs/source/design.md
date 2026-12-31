@@ -46,9 +46,9 @@ All facts below were verified live, not from docs:
 | 6 | Package pullable | `xpkg.upbound.io/upbound/function-aws-query:v0.1.0` (also `v0.2.0-rc1`) |
 
 Two refinements surfaced:
-- **`.observed.resources` is nil on the first reconcile** (child not created yet),
-  so the extractor must nil-guard the child-status read. Semantically fine: a
-  not-yet-created pool has no grants to protect.
+- **The child isn't among the observed resources on the first reconcile** (not created
+  yet), so the extractor must handle a missing child and a missing child status.
+  Semantically fine: a not-yet-created pool has no grants to protect.
 - **Credentials are static in the Composition**, not patchable from the XR spec
   (Crossplane resolves function credentials before the function runs). This fits
   the single-account premise: one composition, one creds Secret, many Sources.
@@ -61,15 +61,15 @@ Two refinements surfaced:
 |----------|--------|
 | Topology / naming | Generic kernel + Source composes a `ResourcePool` named **same as the source** |
 | Drift policy | **Protect grants** — never remove an in-use item; raise a `Drifted` condition |
-| Extractor | **Python** embedded function (`compose-poolsource`), unit-testable like `allocate()` |
-| AWS first cut | **Generic `parameters.typeName`** passthrough (VPC/Subnet/SG/any), default **`hydrate:"false"`** (IDs only — fastest, least IAM) |
-| Item value | `spec.itemField`, default **`identifier`**; e.g. `properties.CidrBlock` for CIDR pools |
+| Extractor | **Go** embedded function (`compose-poolsource`), unit-testable like `allocate` |
+| AWS first cut | **Generic `parameters.typeName`** passthrough (VPC/Subnet/SG/any). `hydrate:"false"` is enough for a pool of identifiers (fastest, least IAM); filters and most properties need `hydrate:"true"`, which is also what a missing `hydrate` means |
+| Item value | `spec.itemField`, default **`identifier`**; e.g. `properties.CidrBlock` for CIDR pools (needs `hydrate:"true"`) |
 
 ### Drift policy: Protect grants
 
 ```
 discovered  = ids from status.discovered (via itemField)
-granted     = values of child ResourcePool.status.allocations   (nil-guarded; {} on first reconcile)
+granted     = values of child ResourcePool.status.allocations   (none on first reconcile)
 orphans     = granted − discovered          # granted-but-vanished-from-cloud
 inventory   = discovered ∪ orphans          # union, discovered order then orphans
 drifted     = orphans                        # surfaced for the admin
@@ -78,7 +78,10 @@ drifted     = orphans                        # surfaced for the admin
 - Grants never flap because an item vanished from the cloud.
 - `Drifted=True` (reason `OrphanedGrants`, message lists the orphans) when
   `orphans` is non-empty; the items linger in inventory until their request is
-  deleted, then drop out naturally on the next reconcile.
+  deleted, then drop out on the next reconcile. They aren't withheld from other
+  requests: if one waits at that moment, the pool grants it the item.
+- The policy covers a change in the cloud only. Deleting the source deletes the pool,
+  and every request loses its item.
 
 ## API: AWSResourcePoolSource
 
@@ -90,7 +93,7 @@ spec:
   region: us-west-1                # → regionRef: spec.region
   parameters:                      # → parametersRef: spec.parameters (string map, passthrough)
     typeName: AWS::EC2::VPC
-    hydrate: "false"
+    hydrate: "true"                # filters and most properties need it; "false" is enough for IDs
   filters:                         # optional → filtersRef: spec.filters
   - name: "tag:pool"
     values: ["shared"]
@@ -101,12 +104,18 @@ status:
   inventoryCount: 8
   drifted: []                      # orphaned-but-granted items (protect policy)
   poolRef: account-vpcs            # the composed ResourcePool's name
-  # conditions: Discovered (query ok + count), Drifted (orphaned grants)
+  # condition: Drifted (OrphanedGrants | InSync)
 ```
+
+`status.discovered` keeps the full result. With `hydrate: "true"` that is every
+property of every resource that matches the filters, so many resources make a large
+object, and etcd refuses one over about 1.5 MB.
 
 > `region`/`parameters`/`filters` drive the query per-instance via `*Ref`.
 > AWS credentials are **not** in the spec — they're a static `credentials:` Secret
-> on the composition step (single-account model).
+> on the composition step (single-account model). Without that Secret, or when the query
+> fails, the source is `Synced=False` and changes nothing: an existing pool stays as it
+> is, and a new source composes none.
 
 ## Composition: AWSResourcePoolSource
 
@@ -130,66 +139,54 @@ spec:
     - name: aws-creds
       source: Secret
       secretRef: { namespace: crossplane-system, name: aws-creds }
-  - step: compose-poolsource         # python: extract + drift + compose ResourcePool
+  - step: compose-poolsource         # extract + drift + compose ResourcePool
     functionRef: { name: solutions-poolcompose-poolsource }
-  - step: ready
+  - step: crossplane-contrib-function-auto-ready
     functionRef: { name: crossplane-contrib-function-auto-ready }
 ```
 
-> **Build-time check (✅ confirmed live):** `compose-poolsource` reads
-> `status.discovered` from `req.desired` — the prior step's write is threaded
-> through the pipeline's *desired* state. Verified end-to-end on `kind-up-pool`:
-> a source discovered 8 VPCs and the extractor composed a pool with exactly those
-> IDs. (Fallback if ever needed: `target: context.discovered` + read `req.context`.)
+> **Confirmed live:** `compose-poolsource` reads `status.discovered` from the *desired*
+> composite resource of its request — the prior step's write is threaded through the
+> pipeline's desired state, while the observed status may still have the last result.
+> Verified end-to-end on `kind-up-pool`: a source discovered 8 VPCs and the extractor
+> composed a pool with exactly those IDs. (Fallback if ever needed:
+> `target: context.discovered` + read the pipeline's context.)
 > The dependency function's installed ref name is **`upbound-function-aws-query`**
 > (confirmed via `kubectl get functions`).
 
 ## Extractor function: `compose-poolsource`
 
-Pure logic + thin glue, mirroring `compose-resourcepool`:
+Pure logic + thin glue, mirroring `compose-resourcepool`. The logic is
+`buildInventory` in `functions/compose-poolsource/inventory.go`:
 
-```python
-def build_inventory(discovered, item_field, child_allocations):
-    """Pure. Returns (inventory, drifted)."""
-    ids = [ dig(e, item_field) for e in (discovered or []) ]   # default item_field="identifier"
-    ids = dedupe(ids)
-    granted = list((child_allocations or {}).values())
-    orphans = [g for g in granted if g not in set(ids)]        # protect-grants
-    return ids + orphans, orphans
+```
+input:
+  name, namespace   of the source
+  itemField         spec.itemField, or identifier
+  discovered        status.discovered of the desired source, from the query step
+  granted           status.allocations of the observed child pool, {request key: item};
+                    none before the child exists
 
-def compose(req, rsp):
-    self      = struct_to_dict(req.desired.composite.resource)  # discovered is in DESIRED
-    spec      = self.get("spec", {})
-    discovered = self.get("status", {}).get("discovered", [])
-    name, ns  = observed.metadata.name, observed.metadata.namespace
-
-    child = get_observed_resource(req, "pool")                  # nil on first reconcile
-    child_allocations = (child or {}).get("status", {}).get("allocations") or {}
-
-    inventory, drifted = build_inventory(
-        discovered, spec.get("itemField", "identifier"), child_allocations)
-
-    # compose the ResourcePool child (same name/namespace as the source)
-    rsp.desired.resources["pool"].resource.update({
-        "apiVersion": "example.upbound.io/v1alpha1",
-        "kind": "ResourcePool",
-        "metadata": {"name": name, "namespace": ns},
-        "spec": {"inventory": inventory},
-    })
-
-    # source status + Drifted condition
-    set_status(self, inventoryCount=len(inventory), drifted=drifted, poolRef=name)
-    if drifted:
-        set_condition(rsp, "Drifted", True, "OrphanedGrants",
-                      f"{len(drifted)} granted item(s) no longer in cloud: {drifted}")
-    else:
-        set_condition(rsp, "Drifted", False, "InSync",
-                      f"{len(inventory)} item(s) discovered")
+1. items   = the value at itemField of each entry of discovered, in its order, each once;
+             an entry without a non-empty string there is left out
+2. drifted = the granted items that aren't in items, in the order of the request keys
+3. compose the ResourcePool, composition resource name "pool", with the name and the
+   namespace of the source and spec.inventory = items + drifted
+4. write the status:
+   inventoryCount = number of items in the inventory
+   drifted
+   poolRef        = name
+   condition Drifted: True (OrphanedGrants, the message lists the items) if drifted
+   isn't empty, else False (InSync)
 ```
 
-Unit tests (the correctness gate): empty discovery, dedupe, `itemField=identifier`
-vs a property path, protect-grants union (orphan retained + reported), orphan
-drops out once its grant disappears, nil child on first reconcile.
+The composition resource name `pool` must stay as it is: under another name Crossplane
+would delete the pool and make a new one, without the record of the grants.
+
+The unit tests cover empty discovery, duplicates, `identifier` and a property path as
+`itemField`, unusable entries, a granted item that is retained and reported, one that
+leaves once its grant is gone, and a child that doesn't exist yet. Run them with
+`go test ./...` in `functions/compose-poolsource/`, after `up project build`.
 
 ## Generic extension (Azure / GCP)
 
@@ -209,27 +206,30 @@ unchanged:
 | Azure | `function-azresourcegraph` | `{id, name, …}` | `id` |
 | GCP | (gcp query fn) | `{name, …}` | `name` |
 
-Adding a new **AWS resource type** needs nothing but `spec.parameters.typeName`.
+Adding a new **AWS resource type** needs nothing but `spec.parameters.typeName` (and
+`resourceModel`, for the types that AWS doesn't list without it).
 
 ## Open micro-decisions (defaults chosen)
 
 1. **Refresh cadence** — default `skipQueryWhenTargetHasData: false` (continuous
    reconcile). Expose `spec.queryIntervalMinutes` → `queryIntervalMinutes` to
    throttle if AWS rate-limits.
-2. **Discovered channel** — `status.discovered` (debuggable on the XR), read from
-   `req.desired`. Fallback: `context.discovered`. Confirm at build.
+2. **Discovered channel** — `status.discovered` (debuggable on the XR), read from the
+   desired state. Fallback: `context.discovered`, which keeps a large result out of the
+   XR.
 3. **Region** — required `spec.region` for v1alpha1 (function can also fall back
    to the credential profile / `AWS_REGION`, but explicit is clearer).
 4. **Credentials Secret** — fixed in the composition (`crossplane-system/aws-creds`),
    built from `~/.aws/credentials` for local runs.
 
-## Build order (proposed)
+## Implementation and tests
 
-1. `AWSResourcePoolSource` XRD (`apis/awsresourcepoolsource/definition.yaml`).
-2. `compose-poolsource` python function + pure-logic unit tests (`build_inventory`).
-3. Composition wiring (`function-aws-query` → extractor → auto-ready); add
-   `function-aws-query` as a project dependency; create the `aws-creds` Secret.
-4. `up project build`; render/test the extractor logic.
-5. End-to-end on `kind-up-pool`: apply a Source → assert a `ResourcePool` appears
-   with live VPC IDs → add `ResourceRequest`s → grants flow; then delete a VPC in
-   AWS and confirm **protect-grants** keeps the in-use item + raises `Drifted`.
+- `apis/awsresourcepoolsource/`: the XRD and the composition (`function-aws-query` →
+  `compose-poolsource` → `function-auto-ready`).
+- `functions/compose-poolsource/`: the extractor, in Go, with its unit tests.
+- `tests/test-awsresourcepoolsource/`: composition tests that render the source with a
+  given query result, without AWS (`up test run tests/*`).
+- `tests/acid-test-source.sh`: end-to-end against a live control plane and live AWS; the
+  [functionality report](functionality-report.md) has its results. The end-to-end test in
+  `tests/e2etest-resourcerequest/` doesn't cover the source, because the query needs AWS
+  keys.

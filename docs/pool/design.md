@@ -16,7 +16,7 @@ coordination.
 | Request shape | **Homogeneous** — request asks for *one* item, gets the next available |
 | Exhaustion | **Pending** until capacity appears |
 | Reclamation | **Reclaim + auto-promote (FIFO)** — a deleted request frees its item; the oldest Pending request is promoted automatically |
-| Discovery | **`spec.poolRef` + fetch-all-and-filter** (no label hygiene required) |
+| Discovery | **`poolRef` label on the request**, which the pool selects by |
 | Item shape | **Simple string** (resource ID or CIDR) |
 
 **Combined exhaustion rule:** a Pending request is granted as soon as capacity
@@ -24,19 +24,20 @@ appears — from a reclaimed item *or* from an admin expanding `inventory`.
 
 ## Architecture
 
-Two XRDs (Crossplane v2, namespaced), each with its own composition + Python
-function. Communication is **bidirectional via dynamic `require_resources`** —
-the pool is the *single writer* of the allocation ledger, so there is no
+Two XRDs (Crossplane v2, namespaced), each with its own composition + Go function.
+Communication is **bidirectional via required resources**: each function tells
+Crossplane in its response which resources it needs, and Crossplane calls it again
+with them. The pool is the *single writer* of the allocation ledger, so there is no
 cross-controller race:
 
 ```
-ResourcePool  ──require_resources(match_labels={poolRef: <own-name>})──►  reads its requests
-     │                                                                    in the namespace
+ResourcePool  ──requires ResourceRequests with the label poolRef=<own name>──►  reads its requests
+     │                                                                          in the namespace
      │  writes ledger
      ▼
 ResourcePool.status.allocations = { "<req-key>": "<item>" , ... }
      ▲
-     │  require_resources(match_name=<poolRef label>)   (single pool, by name)
+     │  requires the ResourcePool named in its poolRef label   (single pool, by name)
 ResourceRequest  ──reads its own grant from pool.status──►  sets status.granted + condition
 ```
 
@@ -51,14 +52,14 @@ A request declares its target pool via a **`poolRef` label** (e.g.
 `metadata.labels.poolRef: account-pool`), *not* a spec field. That one label
 drives both directions, so there is no duplicated/driftable reference:
 
-- **Pool → its requests:** the pool function issues a *dynamic*
-  `require_resources(match_labels={poolRef: <own-name>}, namespace=<own-ns>)`.
-  This must be dynamic (function-issued) because a static composition selector
-  can't interpolate the pool's own name. `match_labels` is required because the
-  pool needs the *set* of its requests.
+- **Pool → its requests:** the pool function requires the `ResourceRequest`s in its
+  own namespace that match the label `poolRef: <own-name>` (`MatchLabels` in the
+  function's `ResourceSelector`). The function has to ask for them itself, because a
+  static selector in the composition can't interpolate the pool's own name. It
+  selects by label because the pool needs the *set* of its requests.
 - **Request → its pool:** the request function reads its own `poolRef` label and
-  issues `require_resources(match_name=<poolRef>, namespace=<own-ns>)` — a single
-  pool by name, **no labels involved**.
+  requires the `ResourcePool` of that name in its own namespace (`MatchName`) — a
+  single pool by name, **no label on the pool involved**.
 
 Design constraints that forced this (all verified empirically):
 - An **empty/omitted** `matchLabels` selector matches **nothing** in the
@@ -68,13 +69,16 @@ Design constraints that forced this (all verified empirically):
   function-supplied *status* but not composite *metadata*), so the `poolRef`
   label is **user-supplied**, not auto-stamped. Confirmed: a status assertion
   passes while a metadata-label assertion fails in `up test`.
-- `match_name` returns exactly one resource, so it fits request→pool but cannot
+- `MatchName` returns at most one resource, so it fits request→pool but cannot
   express pool→requests (a set) — hence the asymmetry above.
 
 > Caveat: pool names must be valid as a **label value** (≤63 chars, no `/`),
 > since the pool name is carried in the `poolRef` label.
 
 ## API: ResourcePool
+
+Shortened; the full schema is in
+[`apis/resourcepool/definition.yaml`](../../apis/resourcepool/definition.yaml).
 
 ```yaml
 apiVersion: apiextensions.crossplane.io/v2
@@ -135,6 +139,9 @@ spec:
 
 ## API: ResourceRequest
 
+Shortened; the full schema is in
+[`apis/resourcerequest/definition.yaml`](../../apis/resourcerequest/definition.yaml).
+
 ```yaml
 apiVersion: apiextensions.crossplane.io/v2
 kind: CompositeResourceDefinition
@@ -160,8 +167,8 @@ spec:
           status:
             type: object
             properties:
-              granted: { type: string, description: Granted item; empty while pending. }
-              phase:   { type: string, description: "Pending | Granted" }
+              granted: { type: string, description: Granted item; missing while pending. }
+              phase:   { type: string, enum: [Granted, Pending] }
 ```
 
 ### Example
@@ -179,15 +186,12 @@ spec: {}
 
 ## Status & conditions vocabulary
 
-> **`Ready` is reserved by Crossplane** — functions must not set it (the
-> function-sdk-python `Condition` for `Ready` is owned by Crossplane / set by
-> `function-auto-ready`). The authoritative domain signal is therefore a custom
-> condition (`Granted` on requests, `Exhausted` on pools) plus `status.phase` —
-> the exact cert-manager idiom where `Ready` ≠ `Approved`/`Denied`. We keep
-> `function-auto-ready` in both pipelines; with zero composed resources it marks
-> the XR `Ready=True` harmlessly. Conditions are written via
-> `rsp.conditions.add()` with `target = TARGET_COMPOSITE` (v0.9.0 has no
-> `response.set_conditions` helper).
+> **`Ready` is reserved by Crossplane** — the functions don't set it, and
+> `function-auto-ready`, the last step of both pipelines, does. Neither API composes
+> a resource, so it marks every pool and every request `Ready=True` at once: **a
+> request that waits is Ready too.** The authoritative domain signal is therefore a
+> custom condition (`Granted` on requests, `Exhausted` on pools) plus `status.phase`
+> — the cert-manager idiom where `Ready` ≠ `Approved`/`Denied`.
 
 **ResourcePool**
 - `status.allocations` — map `<namespace>/<name>` → item (the ledger; source of truth)
@@ -196,7 +200,7 @@ spec: {}
   `Exhausted=False` (reason `CapacityAvailable`)
 
 **ResourceRequest** (cert-manager style)
-- `status.granted` — the item (set when granted)
+- `status.granted` — the item (set when granted, otherwise missing)
 - `status.phase` — `Granted` | `Pending`
 - Condition `Granted=True` (reason `Allocated`, message `granted vpc-0a1b2c from pool account-pool`)
 - Condition `Granted=False` (reason `Pending`, message `no capacity in pool account-pool`)
@@ -206,43 +210,40 @@ spec: {}
 ## Pool function algorithm (`compose-resourcepool`)
 
 ```
-self      = observed XR (ResourcePool); read spec.inventory + observed status.allocations
-require_resources("requests", kind=ResourceRequest,           # dynamic, by label
-                  match_labels={poolRef: self.metadata.name}, namespace=self.ns)
-requests  = get_required_resources(req, "requests")           # this pool's requests
-mine      = [r for r in requests                              # defensive re-filter
-             if r.metadata.namespace == self.ns
-             and r.metadata.labels.poolRef == self.metadata.name]
+input:
+  name, namespace   of the pool
+  inventory         spec.inventory
+  prior             status.allocations of the observed pool, {request key: item}
+  requests          the required resources: ResourceRequests in the namespace with
+                    the label poolRef = name
 
-inventory = dedupe(self.spec.inventory)                        # ordered
-prior     = observed status.allocations or {}                  # {req-key: item}
-live_keys = { key(r) for r in mine }                           # namespace/name
+0. inventory   = inventory without duplicates, in its order
+   requests    = requests whose namespace and poolRef are the pool's   (checked again)
+   request key = <namespace>/<name>
 
-# 1. retain valid prior grants (request still exists AND item still in inventory)
-allocations = { k: v for k, v in prior.items()
-                if k in live_keys and v in inventory }
+1. keep the grants that are still valid:
+   allocations = the entries of prior whose request exists and whose item is in inventory,
+                 each item once
 
-# 2. available = inventory minus retained, preserving inventory order
-taken     = set(allocations.values())
-available = [i for i in inventory if i not in taken]
+2. available   = the items of inventory that nobody has, in its order
 
-# 3. ungranted live requests, FIFO by (creationTimestamp, name)
-ungranted = sorted([r for r in mine if key(r) not in allocations],
-                   key=lambda r: (r.metadata.creationTimestamp, r.metadata.name))
+3. waiting     = the requests without an allocation, the oldest first:
+                 by creationTimestamp, then by name
 
-# 4. fill (auto-promote happens here: freed items are in `available`)
-for r in ungranted:
-    if not available: break
-    allocations[key(r)] = available.pop(0)
+4. for each request in waiting, while available has items:
+   allocations[request key] = the first item of available, which leaves available
 
-# 5. write ledger + counts to self status
-set_status(self, allocations=allocations, available=available,
-            total=len(inventory), used=len(allocations),
-            availableCount=len(available),
-            pending=len(ungranted) - assigned_count)
-set_condition(Ready=True, reason="Reconciled")
-if pending_count > 0: set_condition(Exhausted=True, reason="NoCapacity")
+5. write the status:
+   allocations, available
+   total          = number of items in inventory
+   used           = number of allocations
+   availableCount = number of items in available
+   pending        = number of requests still without an item
+   condition Exhausted: True (NoCapacity) if pending > 0, else False (CapacityAvailable)
 ```
+
+The function sets no other condition; `Ready` comes from `function-auto-ready`. The
+algorithm is `allocate` in `functions/compose-resourcepool/allocate.go`.
 
 Idempotent: same inventory + same set of live requests ⇒ same ledger. Reclaim and
 auto-promotion are a natural consequence of step 1 (drop dead grants) + step 4
@@ -251,33 +252,26 @@ auto-promotion are a natural consequence of step 1 (drop dead grants) + step 4
 ## Request function algorithm (`compose-resourcerequest`)
 
 ```
-self      = observed XR (ResourceRequest)
-pool_name = self.metadata.labels.poolRef
-if not pool_name:
-    set_status(phase="Pending"); set_condition(Granted=False, reason="NoPoolRef"); return
+input:
+  name, namespace   of the request
+  poolRef           the request's label poolRef
+  pool              the required resource: the ResourcePool named poolRef in the
+                    namespace
 
-require_resources("pool", kind=ResourcePool,                   # dynamic, single by name
-                  match_name=pool_name, namespace=self.ns)
-pools = get_required_resources(req, "pool")
-pool  = first(p for p in pools if p.metadata.name == pool_name and p.ns == self.ns)
-
-if pool is None:
-    set_status(phase="Pending")
-    set_condition(Granted=False, reason="PoolNotFound"); return
-
-item = (pool.status.allocations or {}).get(key(self))          # namespace/name
-if item:
-    set_status(granted=item, phase="Granted")
-    set_condition(Granted=True, reason="Allocated",
-                  message=f"granted {item} from pool {pool_name}")
-else:
-    set_status(phase="Pending")
-    set_condition(Granted=False, reason="Pending",
-                  message=f"no capacity in pool {pool_name}")
+no poolRef label           -> phase Pending, Granted=False (NoPoolRef)
+pool doesn't exist         -> phase Pending, Granted=False (PoolNotFound)
+item = pool.status.allocations["<namespace>/<name>"]
+no item                    -> phase Pending, Granted=False (Pending)
+item                       -> granted = item, phase Granted, Granted=True (Allocated)
 ```
 
+The lookup is `resolve` in `functions/compose-resourcerequest/resolve.go`.
+
 Eventual consistency: the pool reconciles and writes the ledger; the request
-reconcile then observes its grant. Convergence within a few reconcile cycles.
+reconcile then observes its grant. For requests that come one at a time this takes a
+few seconds. When many come at once, Crossplane's circuit breaker limits how often the
+pool runs (its condition `Responsive` is then `False`, reason `WatchCircuitOpen`), and
+some of them wait for about a minute.
 
 ## Compositions
 
@@ -287,7 +281,7 @@ spec:
   mode: Pipeline
   compositeTypeRef: { apiVersion: example.upbound.io/v1alpha1, kind: ResourcePool }
   pipeline:
-  - step: compose-resourcepool          # selects requests dynamically (match_labels)
+  - step: compose-resourcepool          # requires its requests, by label
     functionRef: { name: solutions-poolcompose-resourcepool }
   - step: crossplane-contrib-function-auto-ready   # marks XR Ready (no MRs to gate)
     functionRef: { name: crossplane-contrib-function-auto-ready }
@@ -299,16 +293,16 @@ spec:
   mode: Pipeline
   compositeTypeRef: { apiVersion: example.upbound.io/v1alpha1, kind: ResourceRequest }
   pipeline:
-  - step: compose-resourcerequest       # fetches its pool dynamically (match_name)
+  - step: compose-resourcerequest       # requires its pool, by name
     functionRef: { name: solutions-poolcompose-resourcerequest }
   - step: crossplane-contrib-function-auto-ready
     functionRef: { name: crossplane-contrib-function-auto-ready }
 ```
 
 Both compositions declare **no static `requiredResources`** — selection depends
-on the XR's own name/label, so each function issues its requirement dynamically
-via `require_resources(...)`, which Crossplane satisfies and re-invokes until the
-requirements stabilize.
+on the XR's own name/label, so each function returns its requirement in the response.
+Crossplane satisfies it and calls the function again until the requirements no longer
+change.
 
 ## Worked example
 
@@ -328,27 +322,23 @@ expand inventory: [vpc-A, vpc-B, vpc-C] + new req-4
 1. **One item per request** (no `spec.count`). Add `count` later if multi-grant needed.
 2. **Ledger key = `<namespace>/<name>`** (namespace-safe even though single-ns today).
 3. **Duplicate inventory entries deduped**; removing an in-use item from inventory
-   reclaims that grant (request returns to Pending) — treated same as item removal.
-4. **No TTL / expiry** on grants — they live as long as the request does.
+   reclaims that grant: the request gets another free item, or waits if there is none.
+4. **No TTL / expiry** on grants — a request keeps its item for as long as it exists,
+   names the pool, and the item is in the inventory.
 
-## Implementation status
+## Implementation and tests
 
-Built and green:
-- `apis/resourcepool/` + `apis/resourcerequest/` XRDs and compositions.
+- `apis/resourcepool/` + `apis/resourcerequest/`: the XRDs and compositions.
 - `functions/compose-resourcepool/` (allocator) + `functions/compose-resourcerequest/`
-  (grant reader). Pure logic factored into `allocate()` / `resolve()`.
-- **Pure unit tests** (`pytest`, the correctness gate): 13 for `allocate`
-  (empty, partial, exhaustion, FIFO, sticky, reclaim+auto-promote, expansion,
-  dupes, in-use removal, cross-pool/ns isolation, stale-grant drop) + 6 for
-  `resolve`. Run per-dir: `cd functions/<fn> && python -m pytest`.
-- **Composition tests** (`up test run "tests/*"`): pool exhaustion (used 2 /
-  pending 1 via dynamic `match_labels`) and request granted (via dynamic
-  `match_name`). Both confirm the dynamic `require_resources` loop works.
-- `up project build` succeeds.
-
-Not yet done:
-- **End-to-end on a live Control Plane** — confirm dynamic selection + eventual
-  convergence (pool writes ledger → request observes grant) against a real API
-  server, and re-confirm the empty-selector / metadata-label findings hold in
-  production (they should, by design).
-```
+  (grant reader), both in Go. The pure logic is in `allocate` and `resolve`.
+- **Unit tests** of both functions: empty and partly filled pools, exhaustion, FIFO,
+  sticky grants, reclaim and promotion, expansion, duplicates, removal of an in-use
+  item, requests of other pools and namespaces, grants of deleted requests. Run
+  `up project build` first, which generates the Go models they import, and then
+  `go test ./...` in the function's directory.
+- **Composition tests**, `tests/test-resourcepool/` and `tests/test-resourcerequest/`:
+  they render the compositions, required resources included. Run `up test run tests/*`.
+- **End-to-end on a live control plane:** `tests/e2etest-resourcerequest/` waits until
+  two requests have their items (`up test run tests/* --e2e`, needs an Upbound login).
+  `tests/acid-test-pool.sh` runs the edge cases; the
+  [functionality report](functionality-report.md) has its results.

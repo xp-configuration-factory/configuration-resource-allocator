@@ -1,10 +1,10 @@
 # Functionality Report — AWSResourcePoolSource
 
 Acid test of the discovery layer, run against a **live** local control plane
-(`kind-up-pool`, Crossplane v2.3.1) **and live AWS** (read-only EC2 `DescribeVpcs`
-via `function-aws-query`, account 609897127049 / `us-west-1`). Source reconciles
-are forced via an annotation poke so the discovery + drift *logic* is exercised
-deterministically (the system also self-heals within the reconcile interval).
+(`kind-up-pool`, Crossplane v2.3.1) **and live AWS** (read-only, a `ListResources` of
+`AWS::EC2::VPC` via `function-aws-query`, account 609897127049 / `us-west-1`). Source
+reconciles are forced via an annotation poke so the discovery + drift *logic* is exercised
+deterministically (the system also converges on its own).
 
 Harness: `tests/acid-test-source.sh` · raw results: `/tmp/acid-source-results.tsv`
 
@@ -15,8 +15,10 @@ live AWS resource set, the full source→pool→request allocation chain,
 protect-grants drift (retain + flag + no flap + recovery), `itemField` extraction,
 empty discovery, and ownerReference cascade delete all behave as designed.
 
-The provider-agnostic extractor's pure logic is additionally covered by
-`functions/compose-poolsource/test_build_inventory.py` (**10/10**).
+The provider-agnostic extractor's pure logic is additionally covered by unit tests
+(**10/10** at the time of this run). The current ones are the Go tests in
+`functions/compose-poolsource/`; run them with `go test ./...` there, after
+`up project build`.
 
 ## Results by group
 

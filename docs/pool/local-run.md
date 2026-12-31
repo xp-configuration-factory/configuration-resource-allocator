@@ -1,8 +1,29 @@
 # Pool — local run
 
 The pool kernel (`ResourcePool` + `ResourceRequest`) running on a local KIND dev
-control plane (`up project run --local`). Everything below was verified
+control plane (`up project run --local`). The behaviors below were verified
 end-to-end against it.
+
+## Set it up
+
+From the root of the repository, with Docker running:
+
+```bash
+up project run --local      # creates the kubectl context kind-up-pool
+
+kubectl --context kind-up-pool apply -f examples/resourcepool/example.yaml
+kubectl --context kind-up-pool apply -f examples/resourcerequest/example.yaml   # team-a-req
+
+# two more requests; the pool has two items, so the last one waits
+for name in team-b-req team-c-req; do
+kubectl --context kind-up-pool apply -f - <<EOF
+apiVersion: example.upbound.io/v1alpha1
+kind: ResourceRequest
+metadata: {name: $name, namespace: default, labels: {poolRef: account-pool}}
+spec: {}
+EOF
+done
+```
 
 ## Inspect it
 
@@ -20,11 +41,12 @@ kubectl get resourcerequest -n default \
 kubectl get resourcepool account-pool -n default -o yaml | yq '.status.conditions'
 ```
 
-### Current demo state
+### What it shows
 Pool `account-pool` has inventory `[vpc-0a1b2c, vpc-0d3e4f]` (capacity 2):
 - `team-a-req` → `vpc-0a1b2c` (Granted)
 - `team-b-req` → `vpc-0d3e4f` (Granted)
-- `team-c-req` → Pending (pool exhausted)
+- `team-c-req` → Pending (pool exhausted). It is `Ready` all the same: only `Granted`
+  says whether a request has an item.
 
 ### Play with it
 ```bash
@@ -36,7 +58,7 @@ metadata: {name: team-f-req, namespace: default, labels: {poolRef: account-pool}
 spec: {}
 EOF
 
-# free a slot -> oldest pending is auto-promoted within the reconcile interval (~20s)
+# free a slot -> the oldest pending request is promoted (observed after ~20s)
 kubectl delete resourcerequest team-b-req -n default
 
 # expand capacity -> a pending request is granted
@@ -50,8 +72,8 @@ kubectl patch resourcepool account-pool -n default --type=merge \
 - Reclaim + FIFO auto-promotion: deleting a granted request frees its item and the
   oldest pending request is promoted automatically (observed ~20s, no manual poke).
 - Sticky grants: surviving requests keep their item across reconciles.
-- Convergence is eventual (within the composite reconcile interval), as expected for
-  status-mediated coordination.
+- Convergence is eventual, as expected for status-mediated coordination: usually within
+  seconds, and about a minute for some when many requests come at once.
 
 ## Note: an earlier XRD corruption was caused by a full disk (not the package)
 
