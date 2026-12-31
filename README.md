@@ -170,7 +170,8 @@ kubectl patch resourcepool account-pool --type=merge \
 
 - **Exhaustion** — surplus requests stay `Pending`; the pool reports `Exhausted`.
 - **Reclaim + auto-promotion** — deleting a granted request frees its item and the
-  oldest pending request is promoted (FIFO).
+  oldest pending request is promoted (FIFO). An item in `spec.withheld` is the
+  exception: it goes to no other request.
 - **Sticky grants** — adding/removing requests never reshuffles existing grants.
 - **Inventory mutation** — expanding grants pending requests; removing an unused
   item lowers capacity; removing an **in-use** item reclaims that grant (the
